@@ -1,0 +1,492 @@
+package com.nimbus.ai.runtime
+
+import android.content.Context
+import android.os.SystemClock
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
+import com.nimbus.ai.contract.InferenceProtocol
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.Closeable
+import java.io.File
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicInteger
+
+@OptIn(ExperimentalApi::class)
+class RuntimeEngine(private val context: Context) : Closeable {
+    private data class SessionRecord(
+        val config: RuntimeSessionConfig,
+        var state: String = InferenceProtocol.SESSION_OPEN,
+        var conversation: Conversation? = null,
+        var activeRequestId: String? = null,
+        var messageCount: Int = 0,
+        var estimatedContextTokens: Int = estimatedTokenCount(config.systemPrompt.length),
+        val history: ArrayDeque<RuntimeHistoryMessage> = ArrayDeque(),
+        val completedRequestIds: ArrayDeque<String> = ArrayDeque()
+    )
+
+    private val engineMutex = Mutex()
+    private val sessionLock = Any()
+    private val sessions = linkedMapOf<RuntimeSessionKey, SessionRecord>()
+    private var engine: Engine? = null
+    private var loadedIdentity: String? = null
+    private val requestsInEngineOrQueue = AtomicInteger(0)
+    private val _metrics = MutableStateFlow(RuntimeMetrics())
+    val metrics: StateFlow<RuntimeMetrics> = _metrics.asStateFlow()
+
+    fun openSession(config: RuntimeSessionConfig): RuntimeSessionStatus = synchronized(sessionLock) {
+        sessions[config.key]?.let { existing ->
+            if (existing.config != config) {
+                throw RuntimeSessionException("SESSION_CONFLICT", "That session ID is already open with different configuration")
+            }
+            return@synchronized existing.snapshot(created = false)
+        }
+        val owned = sessions.keys.count { it.ownerUid == config.key.ownerUid }
+        if (owned >= config.settings.maxSessionsPerClient || sessions.size >= config.settings.maxOpenSessions) {
+            throw RuntimeSessionException("SESSION_LIMIT", "Close an existing inference session before opening another")
+        }
+        SessionRecord(config).also { sessions[config.key] = it }.snapshot(created = true)
+    }
+
+    fun sessionStatus(key: RuntimeSessionKey): RuntimeSessionStatus = synchronized(sessionLock) {
+        sessions[key]?.snapshot() ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session is not open")
+    }
+
+    fun openSessionCount(): Int = synchronized(sessionLock) { sessions.size }
+
+    fun hasOpenSessions(): Boolean = synchronized(sessionLock) { sessions.isNotEmpty() }
+
+    suspend fun sendSessionMessage(
+        key: RuntimeSessionKey,
+        message: RuntimeSessionMessage,
+        onDelta: (String) -> Unit = {}
+    ): RuntimeGenerationResult {
+        reserveRequest(key, message)
+        val settings = synchronized(sessionLock) { sessions[key]?.config?.settings }
+            ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session was closed")
+        val admitted = requestsInEngineOrQueue.incrementAndGet()
+        if (admitted > settings.maxQueuedRequests + 1) {
+            requestsInEngineOrQueue.decrementAndGet()
+            abandonRequest(key, message.requestId, restartRequired = false)
+            throw RuntimeSessionException("QUEUE_FULL", "The inference queue is full; retry after another request finishes")
+        }
+        var enteredModel = false
+        val started = System.currentTimeMillis()
+        val streamedText = BoundedStreamingText()
+        var usedBackend = "Not loaded"
+        try {
+            return engineMutex.withLock {
+                val record = synchronized(sessionLock) {
+                    sessions[key] ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session was closed")
+                }
+                val store = RuntimeModelStore(context)
+                val model = store.installed().firstOrNull { it.id == record.config.modelId }
+                    ?: throw RuntimeSessionException("MODEL_NOT_READY", "The session model is no longer installed")
+                validateAttachments(model, record.config.capabilities, message.attachments)
+                update(RuntimePhase.LOADING, "Loading ${model.name}", model.name)
+                val active = withContext(Dispatchers.Default) {
+                    ensureEngine(store.fileFor(model), model, record.config.capabilities, record.config.settings)
+                }
+                usedBackend = _metrics.value.backend
+                if (record.conversation != null && shouldRotateNativeHistory(record, message)) {
+                    val retained = compactedRuntimeHistory(
+                        record.history.toList(),
+                        record.config.settings.retainedHistoryMessages
+                    )
+                    runCatching { record.conversation?.close() }
+                    record.conversation = createConversation(active, record, retained)
+                    record.history.clear()
+                    retained.forEach(record.history::addLast)
+                    record.estimatedContextTokens = estimatedTokenCount(
+                        record.config.systemPrompt.length + retained.sumOf { it.content.length }
+                    )
+                    _metrics.value = _metrics.value.logged("Retained session context compacted without changing its session ID")
+                }
+                val conversation = record.conversation ?: createConversation(active, record, emptyList())
+                    .also { created -> synchronized(sessionLock) { record.conversation = created } }
+                val parts = message.attachments.map { attachment ->
+                    when (attachment.capability) {
+                        ModelCapability.VISION -> Content.ImageFile(attachment.path)
+                        ModelCapability.AUDIO -> Content.AudioFile(attachment.path)
+                        ModelCapability.TEXT -> Content.Text(
+                            File(attachment.path).readText().take(record.config.settings.maxTextAttachmentCharacters)
+                        )
+                    }
+                } + Content.Text(message.modelContent())
+                update(RuntimePhase.GENERATING, "Generating response", model.name)
+                enteredModel = true
+                var lastMetricsAt = 0L
+                withContext(Dispatchers.Default) {
+                    conversation.sendMessageAsync(Contents.of(parts)).collect { response ->
+                        val chunk = response.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
+                        if (chunk.isNotEmpty()) {
+                            streamedText.append(chunk)
+                            onDelta(chunk)
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastMetricsAt >= METRICS_UPDATE_INTERVAL_MS) {
+                                updateProgress(streamedText.value().length, started)
+                                lastMetricsAt = now
+                            }
+                        }
+                    }
+                }
+                val result = streamedText.value().trim()
+                if (result.isBlank()) throw RuntimeSessionException("EMPTY_RESPONSE", "The model returned an empty response")
+                updateSafeMetrics(record, message, result.length, started)
+                completeRequest(record, message, result)
+                _metrics.value = _metrics.value.copy(
+                    phase = RuntimePhase.READY,
+                    currentTask = "Ready",
+                    generationMilliseconds = System.currentTimeMillis() - started,
+                    completedRequests = _metrics.value.completedRequests + 1,
+                    lastError = null
+                ).logged("Response completed for ${record.config.clientName}")
+                RuntimeGenerationResult(
+                    text = result,
+                    backend = usedBackend,
+                    modelId = model.id,
+                    modelName = model.name,
+                    promptTokens = _metrics.value.promptTokens,
+                    outputTokens = _metrics.value.outputTokens,
+                    estimatedContextTokens = record.estimatedContextTokens,
+                    contextLimit = record.config.contextLimit,
+                    generationMilliseconds = _metrics.value.generationMilliseconds
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            abandonRequest(key, message.requestId, restartRequired = enteredModel)
+            _metrics.value = _metrics.value.copy(phase = RuntimePhase.READY, currentTask = "Cancelled").logged("Request cancelled")
+            throw cancelled
+        } catch (memory: OutOfMemoryError) {
+            abandonRequest(key, message.requestId, restartRequired = true)
+            invalidateEverySession()
+            closeEngineOnly()
+            val error = RuntimeSessionException(
+                "OUT_OF_MEMORY",
+                "This model exhausted the phone's available memory. Close other apps, reduce the context, or choose a smaller model."
+            )
+            _metrics.value = _metrics.value.copy(
+                phase = RuntimePhase.ERROR,
+                currentTask = "Not enough memory",
+                failedRequests = _metrics.value.failedRequests + 1,
+                lastError = error.message
+            ).logged("Error: ${error.message}")
+            throw error
+        } catch (error: Throwable) {
+            abandonRequest(key, message.requestId, restartRequired = enteredModel)
+            _metrics.value = _metrics.value.copy(
+                phase = RuntimePhase.ERROR,
+                currentTask = "Generation failed",
+                failedRequests = _metrics.value.failedRequests + 1,
+                lastError = error.message
+            ).logged("Error: ${error.message ?: error.javaClass.simpleName}")
+            throw error
+        } finally {
+            requestsInEngineOrQueue.decrementAndGet()
+        }
+    }
+
+    fun cancelSessionRequest(key: RuntimeSessionKey, requestId: String): Boolean = synchronized(sessionLock) {
+        sessions[key]?.takeIf { it.activeRequestId == requestId }?.conversation?.cancelProcess() != null
+    }
+
+    suspend fun closeSession(key: RuntimeSessionKey): RuntimeSessionStatus {
+        val record = synchronized(sessionLock) {
+            sessions.remove(key) ?: return RuntimeSessionStatus(
+                sessionId = key.sessionId,
+                clientName = "",
+                state = InferenceProtocol.SESSION_CLOSED,
+                messageCount = 0,
+                estimatedContextTokens = 0
+            )
+        }
+        record.conversation?.cancelProcess()
+        engineMutex.withLock {
+            runCatching { record.conversation?.close() }
+            record.conversation = null
+            record.state = InferenceProtocol.SESSION_CLOSED
+            if (!hasOpenSessions() && !RuntimeSettingsStore(context).load().keepWarm) closeEngineOnly()
+        }
+        return record.snapshot()
+    }
+
+    /** Runtime model/profile changes are safe only when every client explicitly closed its session. */
+    suspend fun releaseForReconfiguration(): Boolean = engineMutex.withLock {
+        if (hasOpenSessions()) return@withLock false
+        closeEngineOnly()
+        _metrics.value = _metrics.value.copy(phase = RuntimePhase.IDLE, backend = "Not loaded", currentTask = "Engine released")
+        true
+    }
+
+    private fun reserveRequest(key: RuntimeSessionKey, message: RuntimeSessionMessage) = synchronized(sessionLock) {
+        val record = sessions[key] ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session is not open")
+        if (record.state == InferenceProtocol.SESSION_RESTART_REQUIRED) {
+            throw RuntimeSessionException("SESSION_RESTART_REQUIRED", "Close and reopen this session before sending another message")
+        }
+        if (record.activeRequestId != null) throw RuntimeSessionException("SESSION_BUSY", "This session is already generating a response")
+        if (message.requestId in record.completedRequestIds) throw RuntimeSessionException("DUPLICATE_REQUEST", "That request was already completed")
+        if (!sessionContextHasCapacity(
+                currentTokens = record.estimatedContextTokens,
+                messageCharacters = message.content.length,
+                maxOutputTokens = record.config.settings.maxOutputTokens,
+                contextLimit = record.config.contextLimit
+            )) {
+            throw RuntimeSessionException("CONTEXT_EXHAUSTED", "Close this session and open a new one; its context window is full")
+        }
+        record.activeRequestId = message.requestId
+        record.state = InferenceProtocol.SESSION_GENERATING
+    }
+
+    private fun completeRequest(record: SessionRecord, message: RuntimeSessionMessage, result: String) = synchronized(sessionLock) {
+        record.messageCount += 2
+        record.estimatedContextTokens += estimatedTokenCount(message.content.length + result.length)
+        record.history.addLast(RuntimeHistoryMessage(message.role, message.modelContent()))
+        record.history.addLast(RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, result))
+        while (record.history.size > record.config.settings.historyRotationMessages.coerceAtLeast(2) * 2) record.history.removeFirst()
+        record.activeRequestId = null
+        record.state = InferenceProtocol.SESSION_OPEN
+        record.completedRequestIds.addLast(message.requestId)
+        while (record.completedRequestIds.size > MAX_REMEMBERED_REQUEST_IDS) record.completedRequestIds.removeFirst()
+    }
+
+    private fun abandonRequest(key: RuntimeSessionKey, requestId: String, restartRequired: Boolean) = synchronized(sessionLock) {
+        sessions[key]?.takeIf { it.activeRequestId == requestId }?.let { record ->
+            record.activeRequestId = null
+            if (restartRequired) {
+                record.state = InferenceProtocol.SESSION_RESTART_REQUIRED
+                runCatching { record.conversation?.close() }
+                record.conversation = null
+            } else {
+                record.state = InferenceProtocol.SESSION_OPEN
+            }
+        }
+    }
+
+    private fun invalidateEverySession() = synchronized(sessionLock) {
+        sessions.values.forEach { record ->
+            record.activeRequestId = null
+            record.state = InferenceProtocol.SESSION_RESTART_REQUIRED
+            runCatching { record.conversation?.close() }
+            record.conversation = null
+        }
+    }
+
+    private fun validateAttachments(model: InstalledModel, enabled: Set<ModelCapability>, attachments: List<ChatAttachment>) {
+        attachments.forEach { attachment ->
+            if (attachment.capability !in model.capabilities) {
+                throw RuntimeSessionException("UNSUPPORTED_CAPABILITY", "${model.name} does not support ${attachment.capability.name.lowercase()} input")
+            }
+            if (attachment.capability !in enabled) {
+                throw RuntimeSessionException("UNSUPPORTED_CAPABILITY", "This session did not enable ${attachment.capability.name.lowercase()} input")
+            }
+            if (!File(attachment.path).isFile) throw RuntimeSessionException("ATTACHMENT_UNAVAILABLE", "An attached file is no longer available")
+        }
+    }
+
+    private fun RuntimeSessionMessage.modelContent(): String = modelContentFor(role, content, toolCallId)
+
+    private fun shouldRotateNativeHistory(record: SessionRecord, message: RuntimeSessionMessage): Boolean {
+        if (message.role != InferenceProtocol.ROLE_USER) return false
+        val threshold = if (record.config.contextLimit <= 4_096) 4 else 12
+        val configured = record.config.settings.historyRotationMessages
+        return record.history.size >= if (record.config.contextLimit <= 4_096) minOf(4, configured) else configured
+    }
+
+    private fun createConversation(active: Engine, record: SessionRecord, history: List<RuntimeHistoryMessage>): Conversation =
+        active.createConversation(
+            ConversationConfig(
+                systemInstruction = Contents.of(record.config.systemPrompt),
+                initialMessages = history.map { item ->
+                    when (item.role) {
+                        RUNTIME_HISTORY_MODEL_ROLE -> Message.model(item.content)
+                        // Protocol tool results already carry an explicit, escaped
+                        // <tool_result> envelope. Preserve the same native role used
+                        // during live generation when replaying bounded history.
+                        else -> Message.user(item.content)
+                    }
+                },
+                samplerConfig = SamplerConfig(
+                    record.config.settings.topK,
+                    record.config.settings.topP,
+                    record.config.settings.temperature,
+                    record.config.settings.seed
+                ),
+                prefillPrefaceOnInit = record.config.settings.prefillPrefaceOnInit,
+                maxOutputToken = record.config.settings.maxOutputTokens,
+                thinkingConfig = ThinkingConfig(
+                    record.config.settings.thinkingEnabled,
+                    record.config.settings.thinkingTokenBudget
+                ),
+                enableResponseFormat = record.config.settings.enableResponseFormat
+            )
+        )
+
+    private fun SessionRecord.snapshot(created: Boolean = false) = RuntimeSessionStatus(
+        sessionId = config.key.sessionId,
+        clientName = config.clientName,
+        state = state,
+        messageCount = messageCount,
+        estimatedContextTokens = estimatedContextTokens,
+        activeRequestId = activeRequestId,
+        created = created
+    )
+
+    private fun ensureEngine(file: File, model: InstalledModel, enabled: Set<ModelCapability>, settings: RuntimeSettings): Engine {
+        val identity = "${file.absolutePath}:${file.length()}:${file.lastModified()}:${settings.backend}:${settings.visionBackend}:${settings.audioBackend}:${settings.contextTokens}:${settings.maxImages}:${settings.enableMtp}:${enabled.sortedBy { it.name }}"
+        engine?.takeIf { loadedIdentity == identity }?.let { return it }
+        if (engine != null && synchronized(sessionLock) { sessions.values.any { it.conversation != null } }) {
+            throw RuntimeSessionException("ENGINE_PROFILE_CONFLICT", "Close all sessions before changing the active model or runtime profile")
+        }
+        closeEngineOnly()
+        ExperimentalFlags.enableSpeculativeDecoding = settings.enableMtp && model.id.startsWith("gemma-4")
+        val cache = File(context.cacheDir, "litertlm").apply { mkdirs() }
+        val loadStarted = System.currentTimeMillis()
+        val attempts = runtimeBackendOrder(settings.backend, enabled).map { choice ->
+            when (choice) {
+                RuntimeBackend.GPU -> "GPU" to Backend.GPU()
+                RuntimeBackend.CPU -> "CPU" to Backend.CPU()
+                RuntimeBackend.AUTO -> error("AUTO must be resolved before engine initialisation")
+            }
+        }
+        var lastError: Throwable? = null
+        for ((name, backend) in attempts) {
+            val created = runCatching {
+                Engine(
+                    EngineConfig(
+                        modelPath = file.absolutePath,
+                        backend = backend,
+                        visionBackend = if (ModelCapability.VISION in enabled) resolvedComponentBackend(settings.visionBackend, Backend.GPU()) else null,
+                        audioBackend = if (ModelCapability.AUDIO in enabled) resolvedComponentBackend(settings.audioBackend, Backend.CPU()) else null,
+                        maxNumTokens = settings.contextTokens,
+                        maxNumImages = if (ModelCapability.VISION in enabled) settings.maxImages else null,
+                        cacheDir = cache.absolutePath
+                    )
+                ).also(Engine::initialize)
+            }
+            if (created.isSuccess) {
+                engine = created.getOrThrow()
+                loadedIdentity = identity
+                _metrics.value = _metrics.value.copy(
+                    backend = name,
+                    activeModel = model.name,
+                    loadMilliseconds = System.currentTimeMillis() - loadStarted,
+                    phase = RuntimePhase.READY,
+                    currentTask = "Ready"
+                ).logged("${model.name} loaded on $name")
+                return engine!!
+            }
+            lastError = created.exceptionOrNull()
+            _metrics.value = _metrics.value.logged("$name load failed; ${lastError?.message ?: "unsupported"}")
+            if (lastError is OutOfMemoryError) throw lastError
+        }
+        throw lastError ?: RuntimeSessionException("MODEL_LOAD_FAILED", "No supported backend could load this model")
+    }
+
+    private fun update(phase: RuntimePhase, task: String, model: String) {
+        _metrics.value = _metrics.value.copy(phase = phase, currentTask = task, activeModel = model).logged(task)
+    }
+
+    private fun updateProgress(generatedCharacters: Int, started: Long) {
+        _metrics.value = _metrics.value.copy(
+            generationMilliseconds = System.currentTimeMillis() - started,
+            outputTokens = estimatedTokenCount(generatedCharacters)
+        )
+    }
+
+    private fun updateSafeMetrics(record: SessionRecord, message: RuntimeSessionMessage, generatedCharacters: Int, started: Long) {
+        val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+        val outputTokens = estimatedTokenCount(generatedCharacters)
+        _metrics.value = _metrics.value.copy(
+            generationMilliseconds = elapsed,
+            promptTokens = estimatedTokenCount(
+                record.config.systemPrompt.length + record.history.sumOf { it.content.length } + message.content.length
+            ),
+            outputTokens = outputTokens,
+            prefillTokensPerSecond = 0.0,
+            decodeTokensPerSecond = outputTokens * 1000.0 / elapsed
+        )
+    }
+
+    private fun RuntimeMetrics.logged(message: String): RuntimeMetrics {
+        val stamp = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+        return copy(log = (listOf("$stamp  $message") + log).take(30))
+    }
+
+    private fun closeEngineOnly() {
+        engine?.close()
+        engine = null
+        loadedIdentity = null
+    }
+
+    override fun close() {
+        synchronized(sessionLock) {
+            sessions.values.forEach { runCatching { it.conversation?.close() } }
+            sessions.clear()
+        }
+        closeEngineOnly()
+        _metrics.value = _metrics.value.copy(phase = RuntimePhase.IDLE, backend = "Not loaded", currentTask = "Stopped")
+    }
+
+    companion object {
+        private const val METRICS_UPDATE_INTERVAL_MS = 250L
+        private const val MAX_REMEMBERED_REQUEST_IDS = 64
+    }
+}
+
+private fun resolvedComponentBackend(choice: RuntimeBackend, automatic: Backend): Backend = when (choice) {
+    RuntimeBackend.AUTO -> automatic
+    RuntimeBackend.GPU -> Backend.GPU()
+    RuntimeBackend.CPU -> Backend.CPU()
+}
+
+internal data class RuntimeHistoryMessage(val role: String, val content: String)
+internal const val RUNTIME_HISTORY_MODEL_ROLE = "model"
+
+internal fun compactedRuntimeHistory(history: List<RuntimeHistoryMessage>, keepMessages: Int = 2): List<RuntimeHistoryMessage> =
+    history.takeLast(keepMessages.coerceAtLeast(0))
+
+internal fun sessionContextHasCapacity(
+    currentTokens: Int,
+    messageCharacters: Int,
+    maxOutputTokens: Int,
+    contextLimit: Int
+): Boolean = currentTokens + estimatedTokenCount(messageCharacters) + maxOutputTokens <= contextLimit
+
+internal fun modelContentFor(role: String, content: String, toolCallId: String?): String = when (role) {
+    InferenceProtocol.ROLE_USER -> content
+    InferenceProtocol.ROLE_TOOL -> {
+        if (toolCallId.isNullOrBlank()) throw RuntimeSessionException("INVALID_MESSAGE", "toolCallId is required for a tool result")
+        "<tool_result tool_call_id=\"$toolCallId\">\n$content\n</tool_result>"
+    }
+    else -> throw RuntimeSessionException("INVALID_ROLE", "Only user and tool messages are accepted")
+}
+
+class RuntimeCoordinator private constructor(context: Context) {
+    val engine = RuntimeEngine(context.applicationContext)
+
+    companion object {
+        @Volatile private var instance: RuntimeCoordinator? = null
+        fun get(context: Context) = instance ?: synchronized(this) {
+            instance ?: RuntimeCoordinator(context).also { instance = it }
+        }
+    }
+}

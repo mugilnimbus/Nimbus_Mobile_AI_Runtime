@@ -1,0 +1,86 @@
+# Nimbus AI Runtime
+
+Current runtime release: **1.0.0**
+Current Finance client: **1.0.0**
+
+Nimbus AI Runtime is a reusable, separately installable, private on-device inference application. It owns LiteRT-LM, model files, the native engine, Runtime Chat, model configuration, monitoring, and a versioned signature-protected Binder endpoint. It does not contain Finance intent names, tools, prompts, ledger access, or business logic.
+
+Nimbus Finance may alternatively use its own self-hosted server inference profile for lower-memory phones. That path is not implemented inside this Runtime APK: Finance talks to its authenticated Ktor API using the OpenAI Responses stream format, and the server hosts Gemma 4 E2B in an isolated llama.cpp container. The server owner profile—not a stale phone inference value—controls remote context, output, sampling and reasoning. The same Finance-owned prompt/tool loop is used, Finance tools still execute only on the phone, and Runtime Chat settings do not affect server sessions.
+
+## Standard session protocol
+
+Protocol 3 has one application-neutral lifecycle:
+
+1. A trusted client binds to `com.nimbus.ai.runtime.InferenceService`.
+2. It calls `getStatusJson()` and requires `protocolVersion: 3`.
+3. It calls `openSession(...)` with a UUID, client name, non-empty system prompt, and bounded sampling/output configuration.
+4. It calls `sendMessage(...)` any number of times with a UUID request ID and `role: user` or `role: tool`.
+5. Runtime emits ordered `started`, `delta`, and `completed` events. Cancellation emits `cancelled`; validation or inference failure emits `error` with a stable code.
+6. The client calls `closeSession(...)`. Runtime never silently resets an open session.
+
+Each native LiteRT conversation is keyed by `(Binder calling UID, session ID)`. Consequently, two trusted applications cannot read, send to, cancel, or close each other's sessions even if they use the same UUID. A repeated open is idempotent only when the complete configuration is identical. Each session has one immutable system prompt; changing it means explicitly closing that session and opening another.
+
+An external session may request an installed model by stable `modelId`, a subset of its input capabilities, its context size, and whether optional multi-token prediction is enabled. These choices are immutable for that session and are part of its identity. Finance binds to Gemma 4 E2B with a mobile-safe 4,096-token text-only default, no MTP drafter, and a user-selectable maximum of 16,384 tokens; invoice sessions use the same model with vision enabled. The Runtime Chat context setting is the default only when a client omits its own request, while the selected model's declared context window remains the hard upper bound.
+
+Runtime retains the native conversation, including every accepted user message, model response, and tool result, between requests. Clients therefore do not resend the system prompt or rebuild message history after every tool call. Tool output is accepted as a structured `role: tool` message with a required tool-call ID. Runtime transports that content but does not know what the tool means and never executes application tools. A physical-device retained-context probe verifies that Gemma can recall information from an earlier user/model turn in the same session; a model can still fail to use available context, so each client must validate whether a model response is sufficiently grounded for its domain.
+
+The engine is serialized because the mobile native backend is shared, but sessions remain logically isolated. An open session keeps its native conversation available. Runtime rejects concurrent turns in one session, duplicate completed request IDs, excessive sessions, invalid roles/IDs, unsupported attachments, and projected context overflow. If cancellation or a native failure makes conversation state uncertain, the session becomes `restart_required`; the client must explicitly close and reopen it.
+
+`IInferenceService` exposes only:
+
+- `getStatusJson`
+- `openSession`
+- `getSessionStatusJson`
+- `sendMessage`
+- `cancelSessionRequest`
+- `closeSession`
+
+`IInferenceCallback` is one-way and exposes only `onEvent`. There is no one-shot generation endpoint and no Finance-specific task enum.
+
+## Prompt ownership and application isolation
+
+Runtime has no global endpoint system prompt. The editable instruction on the Runtime Chat page belongs only to Runtime Chat's internal session. Every external session supplies its own prompt, which remains attached to that session until it closes.
+
+Finance therefore owns its assistant policy/tool schema and its invoice transcription/categorization prompts. Another signed application can use the same contract with entirely different prompts and tools. Signature permission `com.nimbus.ai.permission.USE_INFERENCE` deliberately limits this to applications signed by the same trusted publisher; supporting unrelated publishers requires a separate user-consent and identity design.
+
+## Finance and invoice use
+
+Finance's generic `AiRuntimeSession` keeps one Binder connection and session ID alive across user and tool-result turns, streams deltas, validates protocol/session/request/sequence on every event, and closes only when Finance explicitly asks it to close.
+
+Invoice scanning uses that exact protocol rather than a special bridge. Finance opens a short transcription session with its own receipt-reading instruction, sends the private image URI, receives the stream, and closes it. Categorization uses a separate short session because it has a different system prompt. Runtime copies granted `content://` attachments into bounded temporary cache and deletes them after the request. Finance still owns OCR fallback, deterministic parsing, category validation, exact total reconciliation, review, and saving.
+
+## Runtime Chat, models, and settings
+
+Runtime Chat also uses a retained internal session. Clearing Chat closes it; the next message opens a new one. Stop cancels the native request and closes the uncertain conversation. UI history is only presentation state and is no longer replayed into every request.
+
+Chat, Models, Runtime, and Settings share a bottom-aligned translucent navigation overlay rather than a reserved Material bottom bar. Scrollable pages carry explicit end clearance, and each destination reserves enough vertical space for a circular selected icon plus an unclipped label. Chat hides the dock while the keyboard is present. Its compact gradient-rimmed glass composer contains one capability-aware `+` menu for image/audio selection, a one-to-four-line text field, and an integrated Send/Stop action; selected attachments remain visible as removable chips immediately above it.
+
+Model downloads, imports, capabilities, storage checks, SHA-256 verification, GPU/CPU fallback, reasoning presentation, responsive Markdown rendering, and attachment limits remain local to Runtime. Runtime refuses model activation, deletion, or engine-profile changes while another application still has an open session, preventing a settings change from silently corrupting its conversation.
+
+Runtime 4.0 exposes every supported LiteRT-LM 0.16.1 loading/conversation control and every Runtime orchestration bound that is safe to vary: text/vision/audio component backends, context (up to 16K in the UI), maximum output, temperature, Top P, Top K, seed, Gemma MTP, thinking and budget, response-format support, prefill-preface behavior, image count, attachment size/text bounds, request timeout, queued requests, global/per-client sessions, native-history rotation/retention, and warm-engine retention. Native decoding workers remain visibly fixed at one because the shared mobile engine is serialized. **Restore all Runtime defaults** resets the complete persisted profile.
+
+The curated download catalog contains only Gemma 4 E2B as requested. The standard Runtime remains application-neutral and can still import compatible `.litertlm` bundles, but Finance assistant and invoice sessions explicitly request stable model ID `gemma-4-e2b-it`.
+
+Every completed stream includes estimated prompt/output/context tokens, model ID/name, backend and elapsed generation time. Runtime monitoring exposes the same safe operational values without logging prompt or response text. Connected applications may present those fields as their own session-telemetry view.
+
+Clients bind active inference as an important Android service and release that priority on explicit session close/unbind. This prevents a waiting foreground client from leaving a multi-gigabyte model process at cached-process priority during initialization.
+
+LiteRT-LM 0.16.1 requires `kotlinx-coroutines-android 1.11.0` for its published completion bridge. Build verification cannot prove a phone's RAM, GPU driver, or chosen model will work; text and multimodal sessions still require physical-device testing on target hardware.
+
+## Endpoint and build
+
+Runtime package: `com.nimbus.ai.runtime`
+Service: `com.nimbus.ai.runtime.InferenceService`
+Action: `com.nimbus.ai.action.INFERENCE`
+Permission: `com.nimbus.ai.permission.USE_INFERENCE` (`signature`)
+
+The endpoint is Binder-only; it is not an HTTP or LAN server. Prompts and responses are excluded from Runtime logs.
+
+Runtime source and the Binder contract live in this repository. Clone Nimbus_Finance beside it, publish the contract first, then build Finance from its `android/` folder:
+
+```powershell
+.\scripts\build-apk.ps1 -NoVersionBump
+..\Nimbus_Finance\android\scripts\build-apk.ps1 -NoVersionBump
+```
+
+Each script runs its own unit tests, Android lint, and debug assembly. Runtime publishes `com.nimbus.mobile:nimbus-ai-contract:1.0.0` into the `.packages` folder beside both repositories before Finance resolves it. Normal builds omit `-NoVersionBump` and advance that application's version automatically. Each script stages versioned APKs and checksums in its repository's ignored `var/dist/` folder, ready to attach to a GitHub Release.

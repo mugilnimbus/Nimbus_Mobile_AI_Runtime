@@ -1,0 +1,275 @@
+package com.nimbus.ai.runtime
+
+import android.content.Context
+import com.nimbus.ai.contract.InferenceProtocol
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class ModelCapability { TEXT, VISION, AUDIO }
+enum class RuntimeBackend { AUTO, GPU, CPU }
+enum class RuntimePhase { IDLE, LOADING, READY, GENERATING, ERROR }
+
+data class InstalledModel(
+    val id: String,
+    val name: String,
+    val fileName: String,
+    val bytes: Long,
+    val sha256: String,
+    val capabilities: Set<ModelCapability>,
+    val contextWindow: Int,
+    val license: String,
+    val source: String
+)
+
+data class CatalogModel(
+    val id: String,
+    val title: String,
+    val description: String,
+    val expectedBytes: Long,
+    val license: String,
+    val capabilities: Set<ModelCapability>,
+    val contextWindow: Int,
+    val url: String,
+    val source: String,
+    val sha256: String? = null,
+    val deviceNote: String
+)
+
+data class DownloadState(
+    val modelId: String,
+    val downloadId: Long,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val status: Int,
+    val reason: Int
+) {
+    val percent: Int get() = if (totalBytes > 0) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+}
+
+data class RuntimeSettings(
+    val backend: RuntimeBackend = RuntimeBackend.AUTO,
+    val visionBackend: RuntimeBackend = RuntimeBackend.AUTO,
+    val audioBackend: RuntimeBackend = RuntimeBackend.CPU,
+    val maxOutputTokens: Int = 1024,
+    val contextTokens: Int = 4_096,
+    val temperature: Double = 0.7,
+    val topK: Int = 40,
+    val topP: Double = 0.95,
+    val seed: Int = 0,
+    val systemPrompt: String = "You are a helpful, accurate, private on-device assistant.",
+    val enableMtp: Boolean = true,
+    val keepWarm: Boolean = true,
+    val maxImages: Int = 4,
+    val maxOpenSessions: Int = 12,
+    val maxSessionsPerClient: Int = 4,
+    val maxQueuedRequests: Int = 3,
+    val requestTimeoutSeconds: Int = 240,
+    val historyRotationMessages: Int = 12,
+    val retainedHistoryMessages: Int = 2,
+    val maxAttachmentMegabytes: Int = 25,
+    val maxTextAttachmentCharacters: Int = 80_000,
+    val thinkingEnabled: Boolean = false,
+    val thinkingTokenBudget: Int = 0,
+    val prefillPrefaceOnInit: Boolean = false,
+    val enableResponseFormat: Boolean = false
+)
+
+class RuntimeSettingsStore(context: Context) {
+    private val prefs = context.getSharedPreferences("runtime_settings_v2", Context.MODE_PRIVATE)
+    fun load(): RuntimeSettings {
+        val defaults = RuntimeSettings()
+        val storedContext = prefs.getInt("context", defaults.contextTokens)
+        val contextTokens = if (
+            prefs.getInt("context_default_version", 0) < CONTEXT_DEFAULT_VERSION && storedContext == 16_384
+        ) defaults.contextTokens else storedContext
+        return RuntimeSettings(
+        backend = runCatching { RuntimeBackend.valueOf(prefs.getString("backend", "AUTO")!!) }.getOrDefault(RuntimeBackend.AUTO),
+        visionBackend = runCatching { RuntimeBackend.valueOf(prefs.getString("vision_backend", "AUTO")!!) }.getOrDefault(RuntimeBackend.AUTO),
+        audioBackend = runCatching { RuntimeBackend.valueOf(prefs.getString("audio_backend", "CPU")!!) }.getOrDefault(RuntimeBackend.CPU),
+        maxOutputTokens = prefs.getInt("max_output", 1024),
+        contextTokens = contextTokens.coerceIn(512, 16_384),
+        temperature = prefs.getString("temperature", "0.7")!!.toDoubleOrNull() ?: 0.7,
+        topK = prefs.getInt("top_k", 40),
+        topP = prefs.getString("top_p", "0.95")!!.toDoubleOrNull() ?: 0.95,
+        seed = prefs.getInt("seed", 0),
+        systemPrompt = prefs.getString("system_prompt", RuntimeSettings().systemPrompt)!!,
+        enableMtp = prefs.getBoolean("mtp", true),
+        keepWarm = prefs.getBoolean("keep_warm", true),
+        maxImages = prefs.getInt("max_images", 4).coerceIn(1, 4),
+        maxOpenSessions = prefs.getInt("max_open_sessions", 12).coerceIn(1, 32),
+        maxSessionsPerClient = prefs.getInt("max_sessions_per_client", 4).coerceIn(1, 16),
+        maxQueuedRequests = prefs.getInt("max_queued_requests", 3).coerceIn(0, 16),
+        requestTimeoutSeconds = prefs.getInt("request_timeout_seconds", 240).coerceIn(30, 900),
+        historyRotationMessages = prefs.getInt("history_rotation_messages", 12).coerceIn(2, 48),
+        retainedHistoryMessages = prefs.getInt("retained_history_messages", 2).coerceIn(0, 12),
+        maxAttachmentMegabytes = prefs.getInt("max_attachment_mb", 25).coerceIn(1, 100),
+        maxTextAttachmentCharacters = prefs.getInt("max_text_attachment_chars", 80_000).coerceIn(1_000, 500_000),
+        thinkingEnabled = prefs.getBoolean("thinking_enabled", false),
+        thinkingTokenBudget = prefs.getInt("thinking_token_budget", 0).coerceIn(0, 8_192),
+        prefillPrefaceOnInit = prefs.getBoolean("prefill_preface", false),
+        enableResponseFormat = prefs.getBoolean("response_format", false)
+        )
+    }
+
+    fun save(value: RuntimeSettings) {
+        prefs.edit()
+            .putString("backend", value.backend.name)
+            .putString("vision_backend", value.visionBackend.name)
+            .putString("audio_backend", value.audioBackend.name)
+            .putInt("max_output", value.maxOutputTokens)
+            .putInt("context", value.contextTokens)
+            .putString("temperature", value.temperature.toString())
+            .putInt("top_k", value.topK)
+            .putString("top_p", value.topP.toString())
+            .putInt("seed", value.seed)
+            .putString("system_prompt", value.systemPrompt)
+            .putBoolean("mtp", value.enableMtp)
+            .putBoolean("keep_warm", value.keepWarm)
+            .putInt("max_images", value.maxImages)
+            .putInt("max_open_sessions", value.maxOpenSessions)
+            .putInt("max_sessions_per_client", value.maxSessionsPerClient)
+            .putInt("max_queued_requests", value.maxQueuedRequests)
+            .putInt("request_timeout_seconds", value.requestTimeoutSeconds)
+            .putInt("history_rotation_messages", value.historyRotationMessages)
+            .putInt("retained_history_messages", value.retainedHistoryMessages)
+            .putInt("max_attachment_mb", value.maxAttachmentMegabytes)
+            .putInt("max_text_attachment_chars", value.maxTextAttachmentCharacters)
+            .putBoolean("thinking_enabled", value.thinkingEnabled)
+            .putInt("thinking_token_budget", value.thinkingTokenBudget)
+            .putBoolean("prefill_preface", value.prefillPrefaceOnInit)
+            .putBoolean("response_format", value.enableResponseFormat)
+            .putInt("context_default_version", CONTEXT_DEFAULT_VERSION)
+            .apply()
+    }
+
+    private companion object {
+        const val CONTEXT_DEFAULT_VERSION = 1
+    }
+}
+
+data class RuntimeMetrics(
+    val phase: RuntimePhase = RuntimePhase.IDLE,
+    val backend: String = "Not loaded",
+    val activeModel: String? = null,
+    val currentTask: String = "Waiting",
+    val loadMilliseconds: Long = 0,
+    val generationMilliseconds: Long = 0,
+    val promptTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val prefillTokensPerSecond: Double = 0.0,
+    val decodeTokensPerSecond: Double = 0.0,
+    val completedRequests: Int = 0,
+    val failedRequests: Int = 0,
+    val lastError: String? = null,
+    val log: List<String> = listOf("Runtime created")
+) {
+    fun toJson(version: String, ready: Boolean, modelName: String?, modelBytes: Long, capabilities: Set<ModelCapability> = emptySet()) = JSONObject()
+        .put(InferenceProtocol.FIELD_PROTOCOL_VERSION, InferenceProtocol.VERSION)
+        .put("version", version).put("ready", ready).put("phase", phase.name)
+        .put("model", modelName ?: JSONObject.NULL).put("modelBytes", modelBytes)
+        .put("backend", backend).put("task", currentTask)
+        .put("loadMilliseconds", loadMilliseconds).put("generationMilliseconds", generationMilliseconds)
+        .put("promptTokens", promptTokens).put("outputTokens", outputTokens)
+        .put("prefillTokensPerSecond", prefillTokensPerSecond).put("decodeTokensPerSecond", decodeTokensPerSecond)
+        .put("capabilities", JSONArray(capabilities.map(Enum<*>::name)))
+        .put("completedRequests", completedRequests).put("failedRequests", failedRequests)
+        .put("lastError", lastError ?: JSONObject.NULL).toString()
+}
+
+data class ChatAttachment(val path: String, val name: String, val capability: ModelCapability)
+data class ChatMessage(
+    val id: String,
+    val fromUser: Boolean,
+    val text: String,
+    val attachments: List<ChatAttachment> = emptyList(),
+    val reasoning: String = ""
+)
+
+data class RuntimeSessionKey(val ownerUid: Int, val sessionId: String)
+
+data class RuntimeSessionConfig(
+    val key: RuntimeSessionKey,
+    val clientName: String,
+    val modelId: String,
+    val capabilities: Set<ModelCapability>,
+    val systemPrompt: String,
+    val contextLimit: Int,
+    val settings: RuntimeSettings
+)
+
+data class RuntimeSessionMessage(
+    val requestId: String,
+    val role: String,
+    val content: String,
+    val toolCallId: String? = null,
+    val attachments: List<ChatAttachment> = emptyList()
+)
+
+data class RuntimeSessionStatus(
+    val sessionId: String,
+    val clientName: String,
+    val state: String,
+    val messageCount: Int,
+    val estimatedContextTokens: Int,
+    val activeRequestId: String? = null,
+    val created: Boolean = false
+)
+
+data class RuntimeGenerationResult(
+    val text: String,
+    val backend: String,
+    val modelId: String,
+    val modelName: String,
+    val promptTokens: Int,
+    val outputTokens: Int,
+    val estimatedContextTokens: Int,
+    val contextLimit: Int,
+    val generationMilliseconds: Long
+)
+
+class RuntimeSessionException(val code: String, message: String) : IllegalStateException(message)
+
+val publicModels = listOf(
+    CatalogModel(
+        id = "gemma-4-e2b-it",
+        title = "Gemma 4 E2B · Vision + audio",
+        description = "Google's on-device multimodal model for chat, image understanding and audio understanding.",
+        expectedBytes = 2_588_147_712L,
+        license = "Apache-2.0",
+        capabilities = setOf(ModelCapability.TEXT, ModelCapability.VISION, ModelCapability.AUDIO),
+        contextWindow = 32_768,
+        // Pin the repository revision as well as the digest. Hugging Face's main
+        // file changed in August 2026, so a moving URL made a valid new bundle
+        // fail against the older catalog fingerprint after a 2.4 GB download.
+        url = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/6b78abd019e61a1ca4cbe3b212d2c9ce8ff38a94/gemma-4-E2B-it.litertlm?download=true",
+        source = "litert-community/gemma-4-E2B-it-litert-lm",
+        sha256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c",
+        deviceNote = "Needs a recent high-memory phone and about 3 GB free"
+    )
+)
+
+fun isCompatibleRuntimeModelName(name: String) = name.endsWith(".litertlm", ignoreCase = true)
+
+/** Auto prioritises process stability: text-only models are fast enough on CPU and
+ * avoid vendor GPU-driver aborts that cannot be caught by Kotlin. Multimodal models
+ * still prefer GPU because their image pipeline needs acceleration. */
+fun runtimeBackendOrder(backend: RuntimeBackend, capabilities: Set<ModelCapability>): List<RuntimeBackend> = when (backend) {
+    RuntimeBackend.CPU -> listOf(RuntimeBackend.CPU)
+    RuntimeBackend.GPU -> listOf(RuntimeBackend.GPU)
+    RuntimeBackend.AUTO -> if (ModelCapability.VISION in capabilities || ModelCapability.AUDIO in capabilities) {
+        listOf(RuntimeBackend.GPU, RuntimeBackend.CPU)
+    } else {
+        listOf(RuntimeBackend.CPU)
+    }
+}
+
+fun estimatedTokenCount(characters: Int): Int = ((characters.coerceAtLeast(0) + 3) / 4)
+
+fun shouldRetryModelVerification(nowMillis: Long, lastModifiedMillis: Long, graceMillis: Long): Boolean =
+    lastModifiedMillis > 0L && nowMillis >= lastModifiedMillis && nowMillis - lastModifiedMillis < graceMillis
+
+fun readableSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> "%.2f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> "%.0f MB".format(bytes / (1024.0 * 1024.0))
+    else -> "${bytes / 1024L} KB"
+}
