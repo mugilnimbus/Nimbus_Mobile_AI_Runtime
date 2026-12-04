@@ -77,75 +77,7 @@ class InferenceService : Service() {
             val ownerUid = Binder.getCallingUid()
             return jsonResult {
                 val input = parseProtocolObject(sessionConfigJson)
-                val sessionId = input.optString(InferenceProtocol.FIELD_SESSION_ID).ifBlank { UUID.randomUUID().toString() }
-                requireUuid(sessionId, "sessionId")
-                val clientName = input.optString(InferenceProtocol.FIELD_CLIENT_NAME).trim()
-                if (clientName.isBlank() || clientName.length > 120) {
-                    throw RuntimeSessionException("INVALID_SESSION", "clientName is required and must be at most 120 characters")
-                }
-                val systemPrompt = input.optString(InferenceProtocol.FIELD_SYSTEM_PROMPT)
-                if (systemPrompt.isBlank() || systemPrompt.length > MAX_SYSTEM_PROMPT_CHARACTERS) {
-                    throw RuntimeSessionException("INVALID_SESSION", "A non-empty per-session systemPrompt is required")
-                }
-                val defaults = RuntimeSettingsStore(applicationContext).load()
-                val modelStore = RuntimeModelStore(applicationContext)
-                val requestedModelId = input.optString(InferenceProtocol.FIELD_MODEL_ID).trim()
-                val selectedModel = if (requestedModelId.isBlank()) {
-                    modelStore.active()
-                        ?: throw RuntimeSessionException("MODEL_NOT_READY", "Install and activate a model first")
-                } else {
-                    modelStore.installed().firstOrNull { it.id == requestedModelId }
-                        ?: throw RuntimeSessionException("MODEL_NOT_READY", "The requested model is not installed")
-                }
-                val requestedCapabilities = input.optJSONArray(InferenceProtocol.FIELD_CAPABILITIES)?.let { values ->
-                    buildSet {
-                        repeat(values.length()) { index ->
-                            val name = values.optString(index).trim().uppercase()
-                            val capability = runCatching { ModelCapability.valueOf(name) }.getOrElse {
-                                throw RuntimeSessionException("INVALID_SESSION", "Unknown requested capability")
-                            }
-                            add(capability)
-                        }
-                    }
-                }
-                val capabilities = requestedCapabilities ?: selectedModel.capabilities
-                if (capabilities.isEmpty() || ModelCapability.TEXT !in capabilities || !selectedModel.capabilities.containsAll(capabilities)) {
-                    throw RuntimeSessionException("UNSUPPORTED_CAPABILITY", "The requested model does not support this session capability profile")
-                }
-                val contextLimit = boundedSessionContext(
-                    requested = input.optInt(InferenceProtocol.FIELD_CONTEXT_TOKENS, defaults.contextTokens),
-                    runtimeDefault = defaults.contextTokens,
-                    modelMaximum = selectedModel.contextWindow
-                )
-                val maxOutput = input.optInt(InferenceProtocol.FIELD_MAX_OUTPUT_TOKENS, defaults.maxOutputTokens)
-                    .coerceIn(MIN_OUTPUT_TOKENS, minOf(MAX_OUTPUT_TOKENS, contextLimit / 2))
-                val settings = runtimeSettingsForSession(
-                    defaults = defaults,
-                    contextLimit = contextLimit,
-                    maxOutputTokens = maxOutput,
-                    temperature = input.optDouble(InferenceProtocol.FIELD_TEMPERATURE, defaults.temperature).coerceIn(0.0, 2.0),
-                    topK = input.optInt(InferenceProtocol.FIELD_TOP_K, defaults.topK).coerceIn(1, 128),
-                    topP = input.optDouble(InferenceProtocol.FIELD_TOP_P, defaults.topP).coerceIn(0.01, 1.0),
-                    seed = input.optInt(InferenceProtocol.FIELD_SEED, defaults.seed),
-                    systemPrompt = systemPrompt
-                ).copy(
-                    enableMtp = input.optBoolean(InferenceProtocol.FIELD_ENABLE_MTP, defaults.enableMtp),
-                    enableResponseFormat = input.optBoolean(
-                        InferenceProtocol.FIELD_ENABLE_RESPONSE_FORMAT,
-                        defaults.enableResponseFormat
-                    )
-                )
-                runtimeEngine.openSession(
-                    RuntimeSessionConfig(
-                        key = RuntimeSessionKey(ownerUid, sessionId),
-                        clientName = clientName,
-                        modelId = selectedModel.id,
-                        capabilities = capabilities,
-                        systemPrompt = systemPrompt,
-                        contextLimit = contextLimit,
-                        settings = settings
-                    )
-                ).toJson()
+                runtimeEngine.openSession(buildSessionConfig(applicationContext, ownerUid, input)).toJson()
             }
         }
 
@@ -319,11 +251,6 @@ class InferenceService : Service() {
         return input
     }
 
-    private fun requireUuid(value: String, field: String) {
-        if (runCatching { UUID.fromString(value) }.isFailure) {
-            throw RuntimeSessionException("INVALID_ID", "$field must be a UUID")
-        }
-    }
 
     private fun RuntimeSessionStatus.toJson() = JSONObject()
         .put(InferenceProtocol.FIELD_PROTOCOL_VERSION, InferenceProtocol.VERSION)
@@ -356,13 +283,6 @@ class InferenceService : Service() {
         errorEvent("", null, 0, error)
     }.toString()
 
-    companion object {
-        private const val MIN_CONTEXT_TOKENS = 512
-        private const val MIN_OUTPUT_TOKENS = 32
-        private const val MAX_OUTPUT_TOKENS = 8192
-        private const val MAX_SYSTEM_PROMPT_CHARACTERS = 32_000
-        private const val MAX_MESSAGE_CHARACTERS = 80_000
-    }
 }
 
 internal fun runtimeSettingsForSession(
@@ -390,3 +310,86 @@ internal fun boundedSessionContext(requested: Int, runtimeDefault: Int, modelMax
 private const val MIN_SESSION_CONTEXT_TOKENS = 512
 
 private fun IInferenceCallback.safeEvent(payload: JSONObject) = runCatching { onEvent(payload.toString()) }.let { Unit }
+
+/** Validates a session request and builds its configuration. Shared by the Binder and HTTP endpoints. */
+internal fun buildSessionConfig(context: android.content.Context, ownerUid: Int, input: JSONObject): RuntimeSessionConfig {
+    val sessionId = input.optString(InferenceProtocol.FIELD_SESSION_ID).ifBlank { UUID.randomUUID().toString() }
+    requireUuid(sessionId, "sessionId")
+    val clientName = input.optString(InferenceProtocol.FIELD_CLIENT_NAME).trim()
+    if (clientName.isBlank() || clientName.length > 120) {
+        throw RuntimeSessionException("INVALID_SESSION", "clientName is required and must be at most 120 characters")
+    }
+    val systemPrompt = input.optString(InferenceProtocol.FIELD_SYSTEM_PROMPT)
+    if (systemPrompt.isBlank() || systemPrompt.length > MAX_SYSTEM_PROMPT_CHARACTERS) {
+        throw RuntimeSessionException("INVALID_SESSION", "A non-empty per-session systemPrompt is required")
+    }
+    val defaults = RuntimeSettingsStore(context).load()
+    val modelStore = RuntimeModelStore(context)
+    val requestedModelId = input.optString(InferenceProtocol.FIELD_MODEL_ID).trim()
+    val selectedModel = if (requestedModelId.isBlank()) {
+        modelStore.active()
+            ?: throw RuntimeSessionException("MODEL_NOT_READY", "Install and activate a model first")
+    } else {
+        modelStore.installed().firstOrNull { it.id == requestedModelId }
+            ?: throw RuntimeSessionException("MODEL_NOT_READY", "The requested model is not installed")
+    }
+    val requestedCapabilities = input.optJSONArray(InferenceProtocol.FIELD_CAPABILITIES)?.let { values ->
+        buildSet {
+            repeat(values.length()) { index ->
+                val name = values.optString(index).trim().uppercase()
+                val capability = runCatching { ModelCapability.valueOf(name) }.getOrElse {
+                    throw RuntimeSessionException("INVALID_SESSION", "Unknown requested capability")
+                }
+                add(capability)
+            }
+        }
+    }
+    val capabilities = requestedCapabilities ?: selectedModel.capabilities
+    if (capabilities.isEmpty() || ModelCapability.TEXT !in capabilities || !selectedModel.capabilities.containsAll(capabilities)) {
+        throw RuntimeSessionException("UNSUPPORTED_CAPABILITY", "The requested model does not support this session capability profile")
+    }
+    val contextLimit = boundedSessionContext(
+        requested = input.optInt(InferenceProtocol.FIELD_CONTEXT_TOKENS, defaults.contextTokens),
+        runtimeDefault = defaults.contextTokens,
+        modelMaximum = selectedModel.contextWindow
+    )
+    val maxOutput = input.optInt(InferenceProtocol.FIELD_MAX_OUTPUT_TOKENS, defaults.maxOutputTokens)
+        .coerceIn(MIN_OUTPUT_TOKENS, minOf(MAX_OUTPUT_TOKENS, contextLimit / 2))
+    val settings = runtimeSettingsForSession(
+        defaults = defaults,
+        contextLimit = contextLimit,
+        maxOutputTokens = maxOutput,
+        temperature = input.optDouble(InferenceProtocol.FIELD_TEMPERATURE, defaults.temperature).coerceIn(0.0, 2.0),
+        topK = input.optInt(InferenceProtocol.FIELD_TOP_K, defaults.topK).coerceIn(1, 128),
+        topP = input.optDouble(InferenceProtocol.FIELD_TOP_P, defaults.topP).coerceIn(0.01, 1.0),
+        seed = input.optInt(InferenceProtocol.FIELD_SEED, defaults.seed),
+        systemPrompt = systemPrompt
+    ).copy(
+        enableMtp = input.optBoolean(InferenceProtocol.FIELD_ENABLE_MTP, defaults.enableMtp),
+        enableResponseFormat = input.optBoolean(
+            InferenceProtocol.FIELD_ENABLE_RESPONSE_FORMAT,
+            defaults.enableResponseFormat
+        )
+    )
+    return RuntimeSessionConfig(
+        key = RuntimeSessionKey(ownerUid, sessionId),
+        clientName = clientName,
+        modelId = selectedModel.id,
+        capabilities = capabilities,
+        systemPrompt = systemPrompt,
+        contextLimit = contextLimit,
+        settings = settings
+    )
+}
+
+internal fun requireUuid(value: String, field: String) {
+    if (runCatching { UUID.fromString(value) }.isFailure) {
+        throw RuntimeSessionException("INVALID_ID", "$field must be a UUID")
+    }
+}
+
+internal const val MIN_CONTEXT_TOKENS = 512
+internal const val MIN_OUTPUT_TOKENS = 32
+internal const val MAX_OUTPUT_TOKENS = 8192
+internal const val MAX_SYSTEM_PROMPT_CHARACTERS = 32_000
+internal const val MAX_MESSAGE_CHARACTERS = 80_000

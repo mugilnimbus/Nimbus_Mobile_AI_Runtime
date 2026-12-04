@@ -96,6 +96,17 @@ class RuntimeEngine(private val context: Context) : Closeable {
         SessionRecord(config).also { sessions[config.key] = it }.snapshot(created = true)
     }
 
+    /**
+     * Gives a new session the earlier turns of a stateless chat request. Roles are "user" and "model".
+     * Allowed only before the session's first message.
+     */
+    fun seedHistory(key: RuntimeSessionKey, turns: List<Pair<String, String>>) = synchronized(sessionLock) {
+        val record = sessions[key] ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session is not open")
+        if (record.conversation != null || record.history.isNotEmpty()) throw RuntimeSessionException("SESSION_BUSY", "History can be set only before the first message")
+        turns.forEach { (role, text) -> record.history.addLast(RuntimeHistoryMessage(role, text)) }
+        record.estimatedContextTokens += estimatedTokenCount(turns.sumOf { it.second.length })
+    }
+
     fun sessionStatus(key: RuntimeSessionKey): RuntimeSessionStatus = synchronized(sessionLock) {
         sessions[key]?.snapshot() ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session is not open")
     }

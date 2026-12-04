@@ -1,6 +1,19 @@
 # Runtime endpoint design
 
-Status: **Design, for approval.** Nothing in this page is built yet.
+Status: **Implemented** in runtime 1.0.0, except where a row says Planned.
+
+| Check on the reference phone | Result |
+|---|---|
+| No token, wrong token | 401 |
+| Browser `Origin` header, foreign `Host` | 403 |
+| `GET /v1/models` | 200 |
+| `POST /v1/chat/completions` with earlier turns | 200, used the earlier turns |
+| Streaming (SSE) | 200, chunks then `[DONE]` |
+| Image part (`data:image/png;base64`) | 200, correct answer |
+| `/v1/nimbus/sessions` open, two turns, delete | Context kept between turns |
+| OpenAI Python SDK 1.109.1 | `models.list`, `chat.completions.create`, streaming work unchanged |
+| LocalSocket with a token from another app | 403 `wrong_app` |
+| `POST /v1/embeddings` | 501 until an embedding model is added (Planned) |
 
 The runtime serves any app on the phone through one API. That API is the same API that cloud and desktop LLM servers use. An app changes only the base URL and the token to move between the phone, a private server and a cloud provider.
 

@@ -48,6 +48,14 @@ class BenchActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         status = TextView(this).apply { textSize = 16f; setPadding(48, 96, 48, 48) }
         setContentView(status)
+        if (intent.hasExtra("requestAccess")) {
+            // Walks the runtime's consent flow like any third-party app would.
+            val request = Intent("com.nimbus.ai.action.REQUEST_ACCESS").setPackage(RUNTIME)
+                .putExtra("scopes", intent.getStringExtra("requestAccess")!!.split(',').toTypedArray())
+                .putExtra("reason", "Benchmark the local endpoint")
+            @Suppress("DEPRECATION") startActivityForResult(request, ACCESS_REQUEST)
+            return
+        }
         val plan = Plan(
             label = intent.getStringExtra("label") ?: "run",
             workloads = (intent.getStringExtra("workloads") ?: "finance").split(',').map { it.trim() }.filter { it.isNotEmpty() },
@@ -62,6 +70,15 @@ class BenchActivity : Activity() {
             val result = runCatching { run(plan) }.getOrElse { JSONObject().put("error", it.toString()) }
             finishWith(plan, result)
         }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != ACCESS_REQUEST) return
+        val token = data?.getStringExtra("token")
+        File(filesDir, "token.txt").writeText(token ?: "")
+        show(if (token != null) "Access granted" else "Access refused: ${data?.getStringExtra("error")}")
     }
 
     private fun show(text: String) {
@@ -231,5 +248,6 @@ class BenchActivity : Activity() {
     companion object {
         private const val TAG = "NimbusBench"
         private const val RUNTIME = "com.nimbus.ai.runtime"
+        private const val ACCESS_REQUEST = 7
     }
 }
