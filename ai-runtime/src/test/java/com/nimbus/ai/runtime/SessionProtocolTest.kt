@@ -91,4 +91,20 @@ class SessionProtocolTest {
         assertEquals("b", oldestIdleSession(listOf("a" to false, "b" to true)))
         assertEquals(null, oldestIdleSession(listOf("a" to false, "b" to false)))
     }
+
+    @Test
+    fun oneEngineWidensForEveryOpenSessionInsteadOfRefusing() {
+        val text = EngineProfile(setOf(ModelCapability.TEXT), 4_096, 4, mtp = true)
+        val vision = EngineProfile(setOf(ModelCapability.TEXT, ModelCapability.VISION), 8_192, 2, mtp = false)
+        // A second app with vision and a larger context widens the loaded text engine.
+        val widened = sharedEngineProfile(requesting = vision, others = listOf(text), loaded = text)
+        assertEquals(setOf(ModelCapability.TEXT, ModelCapability.VISION), widened.capabilities)
+        assertEquals(8_192, widened.contextTokens)
+        assertEquals(4, widened.maxImages)
+        assertTrue("MTP stays as loaded while others are open", widened.mtp)
+        // The text app's next message fits the widened engine, so nothing reloads.
+        assertTrue(sharedEngineProfile(requesting = text, others = listOf(vision), loaded = widened) === widened)
+        // Alone, a session gets exactly its own profile.
+        assertEquals(vision, sharedEngineProfile(requesting = vision, others = emptyList(), loaded = null))
+    }
 }

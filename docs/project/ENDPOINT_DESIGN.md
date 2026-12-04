@@ -76,11 +76,11 @@ Errors use the OpenAI error shape: `{"error": {"type", "code", "message"}}`. HTT
 
 ## Scheduler (needed by every transport)
 
-The benchmark showed that one app's open session blocks a second app whose session needs another engine profile (`ENGINE_PROFILE_CONFLICT`).
+**Implemented:** one engine per model widens to the union of the open sessions' capabilities and their largest context. Sessions keep their history across the reload. Tested on the reference phone with Finance (text) and the bench app (vision) at the same time.
 
 | Rule | Behaviour |
 |---|---|
-| One engine, superset profile | Load the text engine once; load vision or audio encoders the first time a request needs them |
+| One engine, superset profile | Implemented: the engine widens when a session needs more; it never refuses a session for its profile |
 | Context per session | Each session keeps its own context limit inside the engine maximum |
 | Queue | Foreground before background; one request at a time in the engine |
 | Fairness | No app gets more than its share while others wait |

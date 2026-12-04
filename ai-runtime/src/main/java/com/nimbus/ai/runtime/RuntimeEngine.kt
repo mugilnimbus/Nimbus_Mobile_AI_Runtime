@@ -53,6 +53,15 @@ class RuntimeEngine(private val context: Context) : Closeable {
     private val evicted = mutableListOf<SessionRecord>()
     private var engine: Engine? = null
     private var loadedIdentity: String? = null
+    private var loadedProfile: EngineProfile? = null
+    private var loadedModelId: String? = null
+
+    private fun SessionRecord.profile() = EngineProfile(
+        capabilities = config.capabilities,
+        contextTokens = config.settings.contextTokens,
+        maxImages = config.settings.maxImages,
+        mtp = config.settings.enableMtp
+    )
     private val requestsInEngineOrQueue = AtomicInteger(0)
     private val _metrics = MutableStateFlow(RuntimeMetrics())
     val metrics: StateFlow<RuntimeMetrics> = _metrics.asStateFlow()
@@ -116,8 +125,15 @@ class RuntimeEngine(private val context: Context) : Closeable {
                     ?: throw RuntimeSessionException("MODEL_NOT_READY", "The session model is no longer installed")
                 validateAttachments(model, record.config.capabilities, message.attachments)
                 update(RuntimePhase.LOADING, "Loading ${model.name}", model.name)
+                val profile = synchronized(sessionLock) {
+                    sharedEngineProfile(
+                        requesting = record.profile(),
+                        others = sessions.values.filter { it !== record && it.config.modelId == model.id }.map { it.profile() },
+                        loaded = loadedProfile?.takeIf { loadedModelId == model.id }
+                    )
+                }
                 val active = withContext(Dispatchers.Default) {
-                    ensureEngine(store.fileFor(model), model, record.config.capabilities, record.config.settings)
+                    ensureEngine(store.fileFor(model), model, profile, record.config.settings)
                 }
                 usedBackend = _metrics.value.backend
                 if (record.compactBeforeNextRequest || (record.conversation != null && shouldRotateNativeHistory(record, message))) {
@@ -135,7 +151,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
                     )
                     _metrics.value = _metrics.value.logged("Retained session context compacted without changing its session ID")
                 }
-                val conversation = record.conversation ?: createConversation(active, record, emptyList())
+                val conversation = record.conversation ?: createConversation(active, record, record.history.toList())
                     .also { created -> synchronized(sessionLock) { record.conversation = created } }
                 val parts = message.attachments.map { attachment ->
                     when (attachment.capability) {
@@ -384,14 +400,21 @@ class RuntimeEngine(private val context: Context) : Closeable {
         created = created
     )
 
-    private fun ensureEngine(file: File, model: InstalledModel, enabled: Set<ModelCapability>, settings: RuntimeSettings): Engine {
-        val identity = "${file.absolutePath}:${file.length()}:${file.lastModified()}:${settings.backend}:${settings.visionBackend}:${settings.audioBackend}:${settings.contextTokens}:${settings.maxImages}:${settings.enableMtp}:${enabled.sortedBy { it.name }}"
+    /** Call only while holding [engineMutex]. Sessions keep their history across a reload. */
+    private fun ensureEngine(file: File, model: InstalledModel, profile: EngineProfile, settings: RuntimeSettings): Engine {
+        val enabled = profile.capabilities
+        val identity = "${file.absolutePath}:${file.length()}:${file.lastModified()}:${settings.backend}:${settings.visionBackend}:${settings.audioBackend}:${profile.contextTokens}:${profile.maxImages}:${profile.mtp}:${enabled.sortedBy { it.name }}"
         engine?.takeIf { loadedIdentity == identity }?.let { return it }
-        if (engine != null && synchronized(sessionLock) { sessions.values.any { it.conversation != null } }) {
-            throw RuntimeSessionException("ENGINE_PROFILE_CONFLICT", "Close all sessions before changing the active model or runtime profile")
+        if (engine != null) {
+            // Another session needs a larger profile: release native conversations, keep their history,
+            // and rebuild each conversation on its next message.
+            synchronized(sessionLock) {
+                sessions.values.forEach { record -> runCatching { record.conversation?.close() }; record.conversation = null }
+            }
+            _metrics.value = _metrics.value.logged("Engine profile widened; open sessions keep their history")
         }
         closeEngineOnly()
-        ExperimentalFlags.enableSpeculativeDecoding = settings.enableMtp && model.id.startsWith("gemma-4")
+        ExperimentalFlags.enableSpeculativeDecoding = profile.mtp && model.id.startsWith("gemma-4")
         val cache = File(context.cacheDir, "litertlm").apply { mkdirs() }
         val loadStarted = System.currentTimeMillis()
         val gpu = GpuCrashGuard(context)
@@ -415,8 +438,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
                         backend = backend,
                         visionBackend = if (ModelCapability.VISION in enabled) resolvedComponentBackend(settings.visionBackend, Backend.GPU()) else null,
                         audioBackend = if (ModelCapability.AUDIO in enabled) resolvedComponentBackend(settings.audioBackend, Backend.CPU()) else null,
-                        maxNumTokens = settings.contextTokens,
-                        maxNumImages = if (ModelCapability.VISION in enabled) settings.maxImages else null,
+                        maxNumTokens = profile.contextTokens,
+                        maxNumImages = if (ModelCapability.VISION in enabled) profile.maxImages else null,
                         cacheDir = cache.absolutePath
                     )
                 ).also(Engine::initialize)
@@ -424,6 +447,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
             if (created.isSuccess) {
                 engine = created.getOrThrow()
                 loadedIdentity = identity
+                loadedProfile = profile
+                loadedModelId = model.id
                 _metrics.value = _metrics.value.copy(
                     backend = name,
                     activeModel = model.name,
@@ -475,6 +500,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
         engine?.close()
         engine = null
         loadedIdentity = null
+        loadedProfile = null
+        loadedModelId = null
     }
 
     override fun close() {
@@ -537,6 +564,34 @@ internal class GpuCrashGuard(context: Context) {
         const val UNSAFE = "gpu_crashed_this_phone"
         @Volatile var attemptStartedInThisProcess = false
     }
+}
+
+/** What one loaded engine must support. */
+internal data class EngineProfile(
+    val capabilities: Set<ModelCapability>,
+    val contextTokens: Int,
+    val maxImages: Int,
+    val mtp: Boolean
+)
+
+/**
+ * One engine serves every open session of a model. Its profile is the union of their
+ * capabilities and the largest context and image count, so a new session widens the
+ * engine instead of being refused. A loaded engine that already covers the request is kept.
+ * MTP is engine-wide: while other sessions are open, the loaded value stays.
+ */
+internal fun sharedEngineProfile(requesting: EngineProfile, others: List<EngineProfile>, loaded: EngineProfile?): EngineProfile {
+    val all = others + requesting
+    val needed = EngineProfile(
+        capabilities = all.flatMapTo(mutableSetOf()) { it.capabilities },
+        contextTokens = all.maxOf { it.contextTokens },
+        maxImages = all.maxOf { it.maxImages },
+        mtp = if (others.isNotEmpty() && loaded != null) loaded.mtp else requesting.mtp
+    )
+    if (loaded != null && loaded.capabilities.containsAll(needed.capabilities) && loaded.contextTokens >= needed.contextTokens &&
+        loaded.maxImages >= needed.maxImages && loaded.mtp == needed.mtp
+    ) return loaded
+    return needed
 }
 
 /** AUTO's backend order once a GPU crash on this phone is known. */
