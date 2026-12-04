@@ -167,6 +167,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
                 if (result.isBlank()) throw RuntimeSessionException("EMPTY_RESPONSE", "The model returned an empty response")
                 updateSafeMetrics(record, message, result.length, started)
                 completeRequest(record, message, result)
+                if (usedBackend == "GPU") GpuCrashGuard(context).clearAttempt()
                 _metrics.value = _metrics.value.copy(
                     phase = RuntimePhase.READY,
                     currentTask = "Ready",
@@ -393,7 +394,10 @@ class RuntimeEngine(private val context: Context) : Closeable {
         ExperimentalFlags.enableSpeculativeDecoding = settings.enableMtp && model.id.startsWith("gemma-4")
         val cache = File(context.cacheDir, "litertlm").apply { mkdirs() }
         val loadStarted = System.currentTimeMillis()
-        val attempts = runtimeBackendOrder(settings.backend, enabled).map { choice ->
+        val gpu = GpuCrashGuard(context)
+        val order = runtimeBackendOrder(settings.backend, enabled)
+            .let { if (settings.backend == RuntimeBackend.AUTO) gpuAllowedOrder(it, gpu.consumeCrashMark()) else it }
+        val attempts = order.map { choice ->
             when (choice) {
                 RuntimeBackend.GPU -> "GPU" to Backend.GPU()
                 RuntimeBackend.CPU -> "CPU" to Backend.CPU()
@@ -402,6 +406,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
         }
         var lastError: Throwable? = null
         for ((name, backend) in attempts) {
+            // A GPU driver abort kills the process before Kotlin can catch it; the mark survives it.
+            if (name == "GPU" && settings.backend == RuntimeBackend.AUTO) gpu.markAttempt()
             val created = runCatching {
                 Engine(
                     EngineConfig(
@@ -428,6 +434,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
                 return engine!!
             }
             lastError = created.exceptionOrNull()
+            if (name == "GPU") gpu.clearAttempt()
             _metrics.value = _metrics.value.logged("$name load failed; ${lastError?.message ?: "unsupported"}")
             if (lastError is OutOfMemoryError) throw lastError
         }
@@ -498,6 +505,44 @@ internal fun compactedRuntimeHistory(history: List<RuntimeHistoryMessage>, keepM
     history.takeLast(keepMessages.coerceAtLeast(0))
 
 /** Estimated context after compaction keeps only the newest retained messages. */
+/**
+ * Remembers a GPU attempt across process death. If the runtime starts and finds an
+ * attempt that never finished, the GPU crashed the process and AUTO stays on CPU.
+ */
+internal class GpuCrashGuard(context: Context) {
+    private val prefs = context.getSharedPreferences("runtime_gpu_guard", Context.MODE_PRIVATE)
+
+    /** True when GPU is known to crash this phone. A pending mark from a crashed run becomes permanent here. */
+    fun consumeCrashMark(): Boolean {
+        if (prefs.getBoolean(PENDING, false) && !attemptStartedInThisProcess) prefs.edit().putBoolean(UNSAFE, true).putBoolean(PENDING, false).commit()
+        return prefs.getBoolean(UNSAFE, false)
+    }
+
+    fun markAttempt() {
+        attemptStartedInThisProcess = true
+        prefs.edit().putBoolean(PENDING, true).commit()
+    }
+
+    fun clearAttempt() {
+        if (prefs.getBoolean(PENDING, false)) prefs.edit().putBoolean(PENDING, false).commit()
+    }
+
+    /** Lets the user try GPU again from Settings after a driver update. */
+    fun reset() = prefs.edit().clear().commit()
+
+    fun knownUnsafe() = prefs.getBoolean(UNSAFE, false)
+
+    private companion object {
+        const val PENDING = "gpu_attempt_pending"
+        const val UNSAFE = "gpu_crashed_this_phone"
+        @Volatile var attemptStartedInThisProcess = false
+    }
+}
+
+/** AUTO's backend order once a GPU crash on this phone is known. */
+internal fun gpuAllowedOrder(order: List<RuntimeBackend>, gpuCrashed: Boolean): List<RuntimeBackend> =
+    if (gpuCrashed) order.filter { it != RuntimeBackend.GPU }.ifEmpty { listOf(RuntimeBackend.CPU) } else order
+
 /** The first idle session in opening order, or null when every session is busy. */
 internal fun <K> oldestIdleSession(sessionsInOpeningOrder: List<Pair<K, Boolean>>): K? =
     sessionsInOpeningOrder.firstOrNull { (_, idle) -> idle }?.first

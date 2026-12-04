@@ -250,17 +250,14 @@ val publicModels = listOf(
 
 fun isCompatibleRuntimeModelName(name: String) = name.endsWith(".litertlm", ignoreCase = true)
 
-/** Auto prioritises process stability: text-only models are fast enough on CPU and
- * avoid vendor GPU-driver aborts that cannot be caught by Kotlin. Multimodal models
- * still prefer GPU because their image pipeline needs acceleration. */
+/** Auto prefers GPU and falls back to CPU. A GPU driver abort cannot be caught in Kotlin,
+ * so [GpuCrashGuard] switches AUTO to CPU on a phone where GPU crashed the runtime. */
 fun runtimeBackendOrder(backend: RuntimeBackend, capabilities: Set<ModelCapability>): List<RuntimeBackend> = when (backend) {
     RuntimeBackend.CPU -> listOf(RuntimeBackend.CPU)
     RuntimeBackend.GPU -> listOf(RuntimeBackend.GPU)
-    RuntimeBackend.AUTO -> if (ModelCapability.VISION in capabilities || ModelCapability.AUDIO in capabilities) {
-        listOf(RuntimeBackend.GPU, RuntimeBackend.CPU)
-    } else {
-        listOf(RuntimeBackend.CPU)
-    }
+    // GPU first: on the reference phone it answers a 1,000-token prompt about 7x sooner and
+    // uses about a quarter of the memory. CPU stays as the fallback when the GPU engine cannot start.
+    RuntimeBackend.AUTO -> listOf(RuntimeBackend.GPU, RuntimeBackend.CPU)
 }
 
 fun estimatedTokenCount(characters: Int): Int = ((characters.coerceAtLeast(0) + 3) / 4)

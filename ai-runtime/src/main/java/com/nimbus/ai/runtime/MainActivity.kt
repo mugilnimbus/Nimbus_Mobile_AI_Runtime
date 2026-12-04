@@ -409,7 +409,7 @@ private fun SettingsScreen(settings: RuntimeSettings, update: (RuntimeSettings) 
                 RuntimeBackend.entries.forEach { backend -> AssistChip(onClick = { update(settings.copy(backend = backend)) }, label = { Text(if (settings.backend == backend) "✓ ${backend.name}" else backend.name) }) }
             }
             Text(
-                "Auto uses the safer CPU path for text-only models and prefers GPU for vision/audio models. Choose GPU explicitly only when it is stable on this phone.",
+                "Auto uses the GPU and falls back to CPU. If the GPU ever crashes the runtime, Auto stays on CPU on this phone.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -48,9 +48,9 @@ class RuntimeModelContractTest {
     }
 
     @Test
-    fun `auto backend keeps text models off vendor gpu drivers`() {
+    fun `auto backend tries gpu first and falls back to cpu`() {
         assertEquals(
-            listOf(RuntimeBackend.CPU),
+            listOf(RuntimeBackend.GPU, RuntimeBackend.CPU),
             runtimeBackendOrder(RuntimeBackend.AUTO, setOf(ModelCapability.TEXT))
         )
         assertEquals(
@@ -77,5 +77,12 @@ class RuntimeModelContractTest {
         assertTrue(shouldRetryModelVerification(nowMillis = 200_000L, lastModifiedMillis = 150_000L, graceMillis = 120_000L))
         assertFalse(shouldRetryModelVerification(nowMillis = 300_000L, lastModifiedMillis = 150_000L, graceMillis = 120_000L))
         assertFalse(shouldRetryModelVerification(nowMillis = 100_000L, lastModifiedMillis = 150_000L, graceMillis = 120_000L))
+    }
+
+    @Test
+    fun `a gpu crash on this phone keeps auto on cpu`() {
+        val auto = listOf(RuntimeBackend.GPU, RuntimeBackend.CPU)
+        assertEquals(auto, gpuAllowedOrder(auto, gpuCrashed = false))
+        assertEquals(listOf(RuntimeBackend.CPU), gpuAllowedOrder(auto, gpuCrashed = true))
     }
 }
