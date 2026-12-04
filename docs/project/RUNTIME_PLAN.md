@@ -25,6 +25,7 @@ Test device: Snapdragon 8 Elite (SM8750) · 16 GB RAM · Android 17 · Gemma 4 E
 | 3 | Mobile lifecycle | Client death detection, memory pressure, thermal policy, foreground service while generating, idle unload | `fix(runtime): …` |
 | 4 | Inputs and RAG base | Image and audio checks in the benchmark; embeddings API and on-device vector store (spike first) | `feat(runtime): …` |
 | 5 | UI redesign | New screens and controls, agreed on the first screen | `feat(ui): …` |
+| 6 | Secure local endpoint | OpenAI-compatible `/v1` on `127.0.0.1` and a `LocalSocket`, per-app consent and tokens; see [ENDPOINT_DESIGN.md](ENDPOINT_DESIGN.md) | `feat(runtime): …` |
 
 ## Slice 1: benchmark
 
