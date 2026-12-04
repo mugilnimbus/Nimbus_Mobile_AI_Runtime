@@ -4,23 +4,25 @@ Short experiments that decide whether a design choice works, before it is built.
 
 ## NPU backend on Snapdragon 8 Elite (SM8750)
 
-Status: **Researched, not run.** Needs an owner decision.
+Status: **Run, blocked.** Not possible with published files.
 
 | Question | Finding |
 |---|---|
-| Does LiteRT-LM 0.16.1 support an NPU backend? | Yes: `Backend.NPU(nativeLibraryDir)` |
-| Is there a Gemma 4 E2B build for this NPU? | Yes: `gemma-4-E2B-it_qualcomm_sm8750.litertlm` (3.02 GB) in `litert-community/gemma-4-E2B-it-litert-lm` |
-| What else does it need? | Qualcomm QNN runtime libraries on the device, under Qualcomm's license |
-| Known problems | An open LiteRT-LM issue reports a QNN library version mismatch with this file on an SM8750 phone |
-| Expected gain | Not measured. GPU already gives 715 ms first token for the Finance workload |
+| Does LiteRT-LM 0.16.1 have an NPU backend? | Yes: `Backend.NPU(nativeLibraryDir)` |
+| Is there a prebuilt Gemma 4 E2B file for SM8750? | No. The repo has NPU files for Tensor G5 and G6, Qualcomm QCS8275, Intel LNL and PTL, and `gemma-4-E2B-it_NPU_Uncompiled.litertlm` |
+| Can the uncompiled file run on SM8750? | Only with on-device compilation through the Qualcomm QAIRT SDK (2.42), a separate Qualcomm download under its license |
+| Does the Android library include the Qualcomm dispatch library? | No. The AAR holds only `liblitertlm_jni.so`; the guide builds the dispatch library from source with Bazel and the NDK, and documents only a command-line binary |
+| Known problems | An open issue reports a QNN version mismatch on an SM8750 phone |
 
-**Next step if approved:** download the SM8750 build, add the QNN libraries, run `bench/run.py --backend NPU`, compare energy and speed with GPU.
+**Decision:** stay on GPU. **Reason:** GPU gives a 715 ms first token; the NPU path needs a from-source native build with an unproven gain. Revisit when a prebuilt SM8750 file and an Android dispatch package are published.
+
+**Side finding:** the repo also has `gemma-4-E2B-it-gpu.litertlm` (2.34 GB), a GPU-specific build. Benchmark it against the current file.
 
 Sources: [model files](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/tree/main), [QNN version issue](https://github.com/google-ai-edge/LiteRT-LM/issues/2226), [LiteRT-LM NPU guide](https://developers.google.com/edge/litert/next/litert_lm_npu)
 
 ## On-device embeddings for personal RAG
 
-Status: **Researched, not run.** Needs an owner decision.
+Status: **Researched, deferred.** **Decision:** the endpoint answers `POST /v1/embeddings` with 501 until LiteRT-LM is upgraded in its own change.
 
 | Question | Finding |
 |---|---|

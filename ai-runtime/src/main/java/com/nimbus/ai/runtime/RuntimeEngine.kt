@@ -308,6 +308,11 @@ class RuntimeEngine(private val context: Context) : Closeable {
         }
     }
 
+    /** Starts [closeSessionsOwnedBy] in the process scope, which outlives the bound service. */
+    fun closeSessionsOwnedByLater(ownerUid: Int) {
+        lifecycleScope.launch { closeSessionsOwnedBy(ownerUid) }
+    }
+
     /** Closes every session of an app whose process died. */
     suspend fun closeSessionsOwnedBy(ownerUid: Int): Int {
         val keys = synchronized(sessionLock) { sessions.keys.filter { it.ownerUid == ownerUid } }

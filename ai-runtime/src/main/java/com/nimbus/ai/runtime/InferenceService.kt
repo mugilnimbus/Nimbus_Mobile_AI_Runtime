@@ -37,12 +37,12 @@ class InferenceService : Service() {
         val linked = runCatching {
             binder.linkToDeath({
                 watchedClients.remove(ownerUid)
-                scope.launch { runtimeEngine.closeSessionsOwnedBy(ownerUid) }
+                runtimeEngine.closeSessionsOwnedByLater(ownerUid)
             }, 0)
         }
         if (linked.isFailure) {
             watchedClients.remove(ownerUid)
-            scope.launch { runtimeEngine.closeSessionsOwnedBy(ownerUid) }
+            runtimeEngine.closeSessionsOwnedByLater(ownerUid)
         }
     }
 
