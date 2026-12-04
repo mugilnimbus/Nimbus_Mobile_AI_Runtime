@@ -4,7 +4,23 @@ Each version lists what was added, changed, fixed and removed.
 
 ## Unreleased
 
+### Added
+
+- Local endpoint: an OpenAI-compatible API at `http://127.0.0.1:8765/v1` and on the local socket `nimbus-runtime`. Apps get a token only after you allow them.
+- Chat completions with streaming, image and audio parts, and sessions that keep their context on the phone.
+- Home screen: status, speed, open apps and phone temperature at a glance.
+- Apps screen: turn the endpoint on or off, see allowed apps and remove their access.
+- Battery saver, Balanced and Fast presets in Settings.
+- The model unloads after a set number of idle minutes, and when Android needs memory.
+- A benchmark app and script in `bench/`.
+
 ### Changed
+
+- Auto uses the GPU first. If the GPU crashes the runtime once, Auto uses the CPU on that phone until you try the GPU again. First token for the Finance prompt fell from 5.3 s to 0.7 s.
+- Apps with different needs share one loaded model. The runtime widens the engine and keeps each conversation's history.
+- Sessions close when their app stops.
+- Token counts come from the engine, not an estimate.
+- The phone pauses new requests when it is too hot.
 
 - The Runtime is its own public repository under Apache-2.0, separate from Nimbus Finance.
 - Release APKs are GitHub Release files, not tracked files.

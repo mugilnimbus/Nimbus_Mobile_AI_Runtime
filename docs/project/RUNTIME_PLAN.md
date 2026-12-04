@@ -1,6 +1,6 @@
 # Runtime improvement plan
 
-Status: **Planned**. Nothing in this page is built yet.
+Status: **Built.** Slices 1, 2, 3, 5 and 6 are done. In slice 4, image and audio work; embeddings wait for a LiteRT-LM upgrade ([SPIKES.md](SPIKES.md)).
 
 Test device: Snapdragon 8 Elite (SM8750) · 16 GB RAM · Android 17 · Gemma 4 E2B · LiteRT-LM 0.16.1
 
@@ -18,14 +18,14 @@ Test device: Snapdragon 8 Elite (SM8750) · 16 GB RAM · Android 17 · Gemma 4 E
 
 ## Slices, in order
 
-| # | Slice | Contents | Commit point |
+| # | Slice | Contents | State |
 |---|---|---|---|
-| 1 | Benchmark and baseline | `bench/` client app and host script; baseline numbers in the README | `feat(bench): add runtime benchmark` |
-| 2 | Engine tuning | Backend choice by measurement, CPU threads, MTP, encoders loaded only when a session needs them, real token counts | `perf(runtime): …` |
-| 3 | Mobile lifecycle | Client death detection, memory pressure, thermal policy, foreground service while generating, idle unload | `fix(runtime): …` |
-| 4 | Inputs and RAG base | Image and audio checks in the benchmark; embeddings API and on-device vector store (spike first) | `feat(runtime): …` |
-| 5 | UI redesign | New screens and controls, agreed on the first screen | `feat(ui): …` |
-| 6 | Secure local endpoint | OpenAI-compatible `/v1` on `127.0.0.1` and a `LocalSocket`, per-app consent and tokens; see [ENDPOINT_DESIGN.md](ENDPOINT_DESIGN.md) | `feat(runtime): …` |
+| 1 | Benchmark and baseline | `bench/` client app and host script; baseline numbers in the README | Done |
+| 2 | Engine tuning | Backend choice by measurement, CPU threads, MTP, encoders loaded only when a session needs them, real token counts | Done: GPU first with a crash guard, MTP on, 4,096 context, exact token counts. NPU blocked |
+| 3 | Mobile lifecycle | Client death detection, memory pressure, thermal policy, foreground service while generating, idle unload | Done |
+| 4 | Inputs and RAG base | Image and audio checks in the benchmark; embeddings API and on-device vector store (spike first) | Image and audio done; embeddings deferred |
+| 5 | UI redesign | New screens and controls, agreed on the first screen | Done: Home, Chat, Models, Apps, Settings |
+| 6 | Secure local endpoint | OpenAI-compatible `/v1` on `127.0.0.1` and a `LocalSocket`, per-app consent and tokens; see [ENDPOINT_DESIGN.md](ENDPOINT_DESIGN.md) | Done |
 
 ## Slice 1: benchmark
 
@@ -75,7 +75,6 @@ Each case runs 5 times after one warm-up. Tables show the median and p95.
 | Home | Is the runtime ready, and what does it cost me? |
 | Models | Which model runs, and can I add or switch one? |
 | Apps | Which apps use the runtime, and can I stop one? |
-| Performance | How fast and how costly is it on this phone? |
 | Chat | Can I talk to the model directly? |
 | Settings | Preset (Battery saver, Balanced, Fast) first; advanced values on tap |
 

@@ -41,7 +41,7 @@ The engine is serialized because the mobile native backend is shared, but sessio
 
 Runtime has no global endpoint system prompt. The editable instruction on the Runtime Chat page belongs only to Runtime Chat's internal session. Every external session supplies its own prompt, which remains attached to that session until it closes.
 
-Finance therefore owns its assistant policy/tool schema and its invoice transcription/categorization prompts. Another signed application can use the same contract with entirely different prompts and tools. Signature permission `com.nimbus.ai.permission.USE_INFERENCE` deliberately limits this to applications signed by the same trusted publisher; supporting unrelated publishers requires a separate user-consent and identity design.
+Finance therefore owns its assistant policy/tool schema and its invoice transcription/categorization prompts. Another signed application can use the same contract with entirely different prompts and tools. Signature permission `com.nimbus.ai.permission.USE_INFERENCE` limits Binder access to applications signed by the same publisher. Other apps use the local endpoint after user consent; see [ENDPOINT_DESIGN.md](project/ENDPOINT_DESIGN.md).
 
 ## Finance and invoice use
 
@@ -53,9 +53,9 @@ Invoice scanning uses that exact protocol rather than a special bridge. Finance 
 
 Runtime Chat also uses a retained internal session. Clearing Chat closes it; the next message opens a new one. Stop cancels the native request and closes the uncertain conversation. UI history is only presentation state and is no longer replayed into every request.
 
-Chat, Models, Runtime, and Settings share a bottom-aligned translucent navigation overlay rather than a reserved Material bottom bar. Scrollable pages carry explicit end clearance, and each destination reserves enough vertical space for a circular selected icon plus an unclipped label. Chat hides the dock while the keyboard is present. Its compact gradient-rimmed glass composer contains one capability-aware `+` menu for image/audio selection, a one-to-four-line text field, and an integrated Send/Stop action; selected attachments remain visible as removable chips immediately above it.
+Home, Chat, Models, Apps, and Settings share a bottom-aligned translucent navigation overlay rather than a reserved Material bottom bar. Scrollable pages carry explicit end clearance, and each destination reserves enough vertical space for a circular selected icon plus an unclipped label. Chat hides the dock while the keyboard is present. Its compact gradient-rimmed glass composer contains one capability-aware `+` menu for image/audio selection, a one-to-four-line text field, and an integrated Send/Stop action; selected attachments remain visible as removable chips immediately above it.
 
-Model downloads, imports, capabilities, storage checks, SHA-256 verification, GPU/CPU fallback, reasoning presentation, responsive Markdown rendering, and attachment limits remain local to Runtime. Runtime refuses model activation, deletion, or engine-profile changes while another application still has an open session, preventing a settings change from silently corrupting its conversation.
+Model downloads, imports, capabilities, storage checks, SHA-256 verification, GPU/CPU fallback, reasoning presentation, responsive Markdown rendering, and attachment limits remain local to Runtime. Runtime refuses model activation or deletion while another application still has an open session. When a new session needs more capabilities or context than the loaded engine has, Runtime reloads the engine with the union of all open sessions' needs and rebuilds each conversation from its history.
 
 Runtime 4.0 exposes every supported LiteRT-LM 0.16.1 loading/conversation control and every Runtime orchestration bound that is safe to vary: text/vision/audio component backends, context (up to 16K in the UI), maximum output, temperature, Top P, Top K, seed, Gemma MTP, thinking and budget, response-format support, prefill-preface behavior, image count, attachment size/text bounds, request timeout, queued requests, global/per-client sessions, native-history rotation/retention, and warm-engine retention. Native decoding workers remain visibly fixed at one because the shared mobile engine is serialized. **Restore all Runtime defaults** resets the complete persisted profile.
 
@@ -74,7 +74,7 @@ Service: `com.nimbus.ai.runtime.InferenceService`
 Action: `com.nimbus.ai.action.INFERENCE`
 Permission: `com.nimbus.ai.permission.USE_INFERENCE` (`signature`)
 
-The endpoint is Binder-only; it is not an HTTP or LAN server. Prompts and responses are excluded from Runtime logs.
+The Binder endpoint is for same-signature apps. The local endpoint (`127.0.0.1:8765` and LocalSocket `nimbus-runtime`) is for apps the user allows; it never listens on a LAN address. Prompts and responses are excluded from Runtime logs.
 
 Runtime source and the Binder contract live in this repository. Clone Nimbus_Finance beside it, publish the contract first, then build Finance from its `android/` folder:
 
