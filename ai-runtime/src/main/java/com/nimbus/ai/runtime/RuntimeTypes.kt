@@ -59,6 +59,8 @@ data class RuntimeSettings(
     val systemPrompt: String = "You are a helpful, accurate, private on-device assistant.",
     val enableMtp: Boolean = true,
     val keepWarm: Boolean = true,
+    /** Unload the engine after this many minutes without requests; 0 keeps it loaded. */
+    val idleUnloadMinutes: Int = 10,
     val maxImages: Int = 4,
     val maxOpenSessions: Int = 12,
     val maxSessionsPerClient: Int = 4,
@@ -95,6 +97,7 @@ class RuntimeSettingsStore(context: Context) {
         systemPrompt = prefs.getString("system_prompt", RuntimeSettings().systemPrompt)!!,
         enableMtp = prefs.getBoolean("mtp", true),
         keepWarm = prefs.getBoolean("keep_warm", true),
+        idleUnloadMinutes = prefs.getInt("idle_unload_minutes", 10).coerceIn(0, 240),
         maxImages = prefs.getInt("max_images", 4).coerceIn(1, 4),
         maxOpenSessions = prefs.getInt("max_open_sessions", 12).coerceIn(1, 32),
         maxSessionsPerClient = prefs.getInt("max_sessions_per_client", 4).coerceIn(1, 16),
@@ -125,6 +128,7 @@ class RuntimeSettingsStore(context: Context) {
             .putString("system_prompt", value.systemPrompt)
             .putBoolean("mtp", value.enableMtp)
             .putBoolean("keep_warm", value.keepWarm)
+            .putInt("idle_unload_minutes", value.idleUnloadMinutes)
             .putInt("max_images", value.maxImages)
             .putInt("max_open_sessions", value.maxOpenSessions)
             .putInt("max_sessions_per_client", value.maxSessionsPerClient)

@@ -1,8 +1,16 @@
 package com.nimbus.ai.runtime
 
+import android.content.ComponentCallbacks2
 import android.content.Context
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import android.os.PowerManager
 import android.os.SystemClock
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.BenchmarkInfo
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
@@ -101,6 +109,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
         message: RuntimeSessionMessage,
         onDelta: (String) -> Unit = {}
     ): RuntimeGenerationResult {
+        thermalRefusal(thermalStatus())?.let { throw it }
+        idleUnloadJob?.cancel()
         reserveRequest(key, message)
         val settings = synchronized(sessionLock) { sessions[key]?.config?.settings }
             ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session was closed")
@@ -181,9 +191,11 @@ class RuntimeEngine(private val context: Context) : Closeable {
                 }
                 val result = streamedText.value().trim()
                 if (result.isBlank()) throw RuntimeSessionException("EMPTY_RESPONSE", "The model returned an empty response")
-                updateSafeMetrics(record, message, result.length, started)
-                completeRequest(record, message, result)
+                val counted = runCatching { conversation.getBenchmarkInfo() }.getOrNull()?.takeIf { it.lastPrefillTokenCount > 0 }
+                updateSafeMetrics(record, message, result.length, started, counted)
+                completeRequest(record, message, result, counted?.let { it.lastPrefillTokenCount + it.lastDecodeTokenCount })
                 if (usedBackend == "GPU") GpuCrashGuard(context).clearAttempt()
+                scheduleIdleUnload(record.config.settings.idleUnloadMinutes)
                 _metrics.value = _metrics.value.copy(
                     phase = RuntimePhase.READY,
                     currentTask = "Ready",
@@ -261,6 +273,49 @@ class RuntimeEngine(private val context: Context) : Closeable {
         return record.snapshot()
     }
 
+    private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile private var idleUnloadJob: Job? = null
+
+    private fun thermalStatus(): Int =
+        runCatching { (context.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+
+    private fun scheduleIdleUnload(minutes: Int) {
+        if (minutes <= 0) return
+        idleUnloadJob?.cancel()
+        idleUnloadJob = lifecycleScope.launch {
+            delay(minutes * 60_000L)
+            releaseEngineIfIdle("No requests for $minutes min")
+        }
+    }
+
+    /**
+     * Unloads the engine when no request runs. Sessions stay open and keep their history;
+     * the next message reloads the engine and rebuilds its conversation.
+     */
+    suspend fun releaseEngineIfIdle(reason: String): Boolean {
+        if (requestsInEngineOrQueue.get() > 0 || !engineMutex.tryLock()) return false
+        try {
+            if (engine == null || requestsInEngineOrQueue.get() > 0) return false
+            closeEvicted()
+            synchronized(sessionLock) {
+                sessions.values.forEach { record -> runCatching { record.conversation?.close() }; record.conversation = null }
+            }
+            closeEngineOnly()
+            _metrics.value = _metrics.value.copy(phase = RuntimePhase.IDLE, backend = "Not loaded", currentTask = "Engine unloaded").logged("Engine unloaded: $reason")
+            return true
+        } finally {
+            engineMutex.unlock()
+        }
+    }
+
+    /** Closes every session of an app whose process died. */
+    suspend fun closeSessionsOwnedBy(ownerUid: Int): Int {
+        val keys = synchronized(sessionLock) { sessions.keys.filter { it.ownerUid == ownerUid } }
+        keys.forEach { closeSession(it) }
+        if (keys.isNotEmpty()) _metrics.value = _metrics.value.logged("Closed ${keys.size} session(s) of an app that stopped")
+        return keys.size
+    }
+
     /** Call only while holding [engineMutex]. */
     private fun closeEvicted() {
         val records = synchronized(sessionLock) { evicted.toList().also { evicted.clear() } }
@@ -306,9 +361,9 @@ class RuntimeEngine(private val context: Context) : Closeable {
         record.state = InferenceProtocol.SESSION_GENERATING
     }
 
-    private fun completeRequest(record: SessionRecord, message: RuntimeSessionMessage, result: String) = synchronized(sessionLock) {
+    private fun completeRequest(record: SessionRecord, message: RuntimeSessionMessage, result: String, countedTokens: Int?) = synchronized(sessionLock) {
         record.messageCount += 2
-        record.estimatedContextTokens += estimatedTokenCount(message.content.length + result.length)
+        record.estimatedContextTokens += countedTokens ?: estimatedTokenCount(message.content.length + result.length)
         record.history.addLast(RuntimeHistoryMessage(message.role, message.modelContent()))
         record.history.addLast(RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, result))
         while (record.history.size > record.config.settings.historyRotationMessages.coerceAtLeast(2) * 2) record.history.removeFirst()
@@ -415,6 +470,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
         }
         closeEngineOnly()
         ExperimentalFlags.enableSpeculativeDecoding = profile.mtp && model.id.startsWith("gemma-4")
+        // Exact per-turn prefill and decode token counts; replaces the characters / 4 estimate.
+        ExperimentalFlags.enableBenchmark = true
         val cache = File(context.cacheDir, "litertlm").apply { mkdirs() }
         val loadStarted = System.currentTimeMillis()
         val gpu = GpuCrashGuard(context)
@@ -477,17 +534,17 @@ class RuntimeEngine(private val context: Context) : Closeable {
         )
     }
 
-    private fun updateSafeMetrics(record: SessionRecord, message: RuntimeSessionMessage, generatedCharacters: Int, started: Long) {
+    private fun updateSafeMetrics(record: SessionRecord, message: RuntimeSessionMessage, generatedCharacters: Int, started: Long, counted: BenchmarkInfo?) {
         val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
-        val outputTokens = estimatedTokenCount(generatedCharacters)
+        val outputTokens = counted?.lastDecodeTokenCount ?: estimatedTokenCount(generatedCharacters)
         _metrics.value = _metrics.value.copy(
             generationMilliseconds = elapsed,
-            promptTokens = estimatedTokenCount(
+            promptTokens = counted?.lastPrefillTokenCount ?: estimatedTokenCount(
                 record.config.systemPrompt.length + record.history.sumOf { it.content.length } + message.content.length
             ),
             outputTokens = outputTokens,
-            prefillTokensPerSecond = 0.0,
-            decodeTokensPerSecond = outputTokens * 1000.0 / elapsed
+            prefillTokensPerSecond = counted?.lastPrefillTokensPerSecond ?: 0.0,
+            decodeTokensPerSecond = counted?.lastDecodeTokensPerSecond ?: (outputTokens * 1000.0 / elapsed)
         )
     }
 
@@ -566,6 +623,12 @@ internal class GpuCrashGuard(context: Context) {
     }
 }
 
+/** A request refusal for the phone's thermal state, or null when it may run. */
+internal fun thermalRefusal(status: Int): RuntimeSessionException? =
+    if (status >= PowerManager.THERMAL_STATUS_SEVERE) {
+        RuntimeSessionException("TOO_HOT", "The phone is too hot to run the model. Retry when it has cooled down.")
+    } else null
+
 /** What one loaded engine must support. */
 internal data class EngineProfile(
     val capabilities: Set<ModelCapability>,
@@ -623,6 +686,20 @@ internal fun modelContentFor(role: String, content: String, toolCallId: String?)
 
 class RuntimeCoordinator private constructor(context: Context) {
     val engine = RuntimeEngine(context.applicationContext)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        // Process-wide, so it works while no client is bound to the service.
+        context.applicationContext.registerComponentCallbacks(object : ComponentCallbacks2 {
+            @Suppress("DEPRECATION")
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) scope.launch { engine.releaseEngineIfIdle("Android asked for memory") }
+            }
+            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = Unit
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() { scope.launch { engine.releaseEngineIfIdle("Android reported low memory") } }
+        })
+    }
 
     companion object {
         @Volatile private var instance: RuntimeCoordinator? = null

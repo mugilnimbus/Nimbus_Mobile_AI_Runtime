@@ -29,6 +29,23 @@ class InferenceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var runtimeEngine: RuntimeEngine
     private val requests = ConcurrentHashMap<RequestKey, Job>()
+    /** One death watch per client app; Binder reports when that app's process dies. */
+    private val watchedClients = ConcurrentHashMap<Int, IBinder>()
+
+    private fun watchClient(ownerUid: Int, binder: IBinder) {
+        if (watchedClients.putIfAbsent(ownerUid, binder) != null) return
+        val linked = runCatching {
+            binder.linkToDeath({
+                watchedClients.remove(ownerUid)
+                scope.launch { runtimeEngine.closeSessionsOwnedBy(ownerUid) }
+            }, 0)
+        }
+        if (linked.isFailure) {
+            watchedClients.remove(ownerUid)
+            scope.launch { runtimeEngine.closeSessionsOwnedBy(ownerUid) }
+        }
+    }
+
 
     private data class RequestKey(val ownerUid: Int, val sessionId: String, val requestId: String)
 
@@ -140,6 +157,7 @@ class InferenceService : Service() {
         override fun sendMessage(sessionId: String, requestJson: String, callback: IInferenceCallback) {
             val ownerUid = Binder.getCallingUid()
             val key = RuntimeSessionKey(ownerUid, sessionId)
+            watchClient(ownerUid, callback.asBinder())
             val request = runCatching { parseMessage(requestJson) }.getOrElse { error ->
                 callback.safeEvent(errorEvent(sessionId, null, 0, error))
                 return

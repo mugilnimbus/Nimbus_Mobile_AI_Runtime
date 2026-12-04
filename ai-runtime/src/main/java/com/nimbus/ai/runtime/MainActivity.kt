@@ -425,6 +425,7 @@ private fun SettingsScreen(settings: RuntimeSettings, update: (RuntimeSettings) 
             OutlinedTextField(value = settings.seed.toString(), onValueChange = { it.toIntOrNull()?.let { seed -> update(settings.copy(seed = seed)) } }, label = { Text("Random seed") }, modifier = Modifier.fillMaxWidth())
             ToggleRow("Multi-token prediction", "Faster Gemma 4 generation where supported", settings.enableMtp) { update(settings.copy(enableMtp = it)) }
             ToggleRow("Keep model warm", "Retain the loaded engine between requests", settings.keepWarm) { update(settings.copy(keepWarm = it)) }
+            SettingSlider("Unload after idle (min, 0 = never)", settings.idleUnloadMinutes.toFloat(), 0f..60f, settings.idleUnloadMinutes.toString()) { update(settings.copy(idleUnloadMinutes = it.toInt())) }
             ToggleRow("Prefill model preface", "Precompute the model response preface when LiteRT supports it", settings.prefillPrefaceOnInit) { update(settings.copy(prefillPrefaceOnInit = it)) }
             ToggleRow("Structured response format", "Enable the model bundle's native response-format support", settings.enableResponseFormat) { update(settings.copy(enableResponseFormat = it)) }
             ToggleRow("Thinking mode", "Allow a compatible model to spend a separate bounded thinking budget", settings.thinkingEnabled) { update(settings.copy(thinkingEnabled = it)) }

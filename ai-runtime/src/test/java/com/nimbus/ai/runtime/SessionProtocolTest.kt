@@ -107,4 +107,10 @@ class SessionProtocolTest {
         // Alone, a session gets exactly its own profile.
         assertEquals(vision, sharedEngineProfile(requesting = vision, others = emptyList(), loaded = null))
     }
+
+    @Test
+    fun onlyASevereThermalStateRefusesRequests() {
+        assertEquals(null, thermalRefusal(android.os.PowerManager.THERMAL_STATUS_MODERATE))
+        assertEquals("TOO_HOT", thermalRefusal(android.os.PowerManager.THERMAL_STATUS_SEVERE)?.code)
+    }
 }
