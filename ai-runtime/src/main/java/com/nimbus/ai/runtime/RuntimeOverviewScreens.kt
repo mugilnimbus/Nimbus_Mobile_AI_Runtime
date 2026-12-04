@@ -189,6 +189,7 @@ internal fun AppsScreen() {
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFE3D8FF)
                 )
+                EndpointService.lastStartError?.takeIf { !endpointOn }?.let { Text(it, color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall) }
                 if (!notificationsAllowed) {
                     OutlinedButton(onClick = { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Show a notification while it runs")
@@ -319,7 +320,8 @@ private fun deviceReading(context: android.content.Context): DeviceReading {
     val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     val tenths = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
     val memory = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-    val thermal = runCatching { context.getSystemService(PowerManager::class.java).currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+    val thermal = if (Build.VERSION.SDK_INT < 29) PowerManager.THERMAL_STATUS_NONE
+    else runCatching { context.getSystemService(PowerManager::class.java).currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
     return DeviceReading(if (tenths == Int.MIN_VALUE) null else tenths / 10f, thermal, memory.availMem, memory.lowMemory)
 }
 

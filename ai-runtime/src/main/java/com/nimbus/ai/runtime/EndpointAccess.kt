@@ -2,6 +2,7 @@ package com.nimbus.ai.runtime
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -95,14 +96,24 @@ data class AppIdentity(val uid: Int, val label: String, val certificateSha256: S
 
 fun appIdentity(context: Context, packageName: String): AppIdentity? = runCatching {
     val pm = context.packageManager
-    val info = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-    val signer = info.signingInfo?.apkContentsSigners?.firstOrNull() ?: return null
+    val info = if (Build.VERSION.SDK_INT >= 28) pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+    else @Suppress("DEPRECATION") pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+    val signers = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners?.map { it.toByteArray() }.orEmpty()
+    else @Suppress("DEPRECATION") info.signatures?.map { it.toByteArray() }.orEmpty()
+    if (signers.isEmpty()) return null
     AppIdentity(
         uid = info.applicationInfo!!.uid,
         label = pm.getApplicationLabel(info.applicationInfo!!).toString(),
-        certificateSha256 = sha256Hex(signer.toByteArray())
+        certificateSha256 = signerSetDigest(signers)
     )
 }.getOrNull()
+
+/**
+ * One digest for all of an app's signers, so an app with several signers is matched on all of them.
+ * With one signer it equals that signer's SHA-256, so grants made before this change stay valid.
+ */
+internal fun signerSetDigest(signers: List<ByteArray>): String =
+    signers.map(::sha256Hex).sorted().let { if (it.size == 1) it.single() else sha256Hex(it.joinToString(":")) }
 
 internal fun newEndpointToken(): String {
     val bytes = ByteArray(32).also(SecureRandom()::nextBytes)

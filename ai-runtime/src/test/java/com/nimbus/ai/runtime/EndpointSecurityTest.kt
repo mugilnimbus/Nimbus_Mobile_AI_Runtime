@@ -42,4 +42,13 @@ class EndpointSecurityTest {
         assertEquals(400, statusFor("INVALID_MESSAGE").first)
         assertEquals(500, statusFor("INFERENCE_FAILED").first)
     }
+
+    @Test
+    fun oneSignerKeepsItsDigestAndSeveralSignersAreAllMatched() {
+        val a = byteArrayOf(1, 2, 3)
+        val b = byteArrayOf(4, 5, 6)
+        assertEquals("grants made before stay valid", sha256Hex(a), signerSetDigest(listOf(a)))
+        assertEquals("order does not matter", signerSetDigest(listOf(a, b)), signerSetDigest(listOf(b, a)))
+        assertNotEquals("a second signer changes the identity", signerSetDigest(listOf(a)), signerSetDigest(listOf(a, b)))
+    }
 }

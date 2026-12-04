@@ -116,6 +116,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
 
     fun openSessionCount(): Int = synchronized(sessionLock) { sessions.size }
 
+    fun openSessionCount(ownerUid: Int): Int = synchronized(sessionLock) { sessions.keys.count { it.ownerUid == ownerUid } }
+
     fun hasOpenSessions(): Boolean = synchronized(sessionLock) { sessions.isNotEmpty() }
 
     suspend fun sendSessionMessage(
@@ -291,7 +293,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
     @Volatile private var idleUnloadJob: Job? = null
 
     private fun thermalStatus(): Int =
-        runCatching { (context.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+        if (android.os.Build.VERSION.SDK_INT < 29) PowerManager.THERMAL_STATUS_NONE else runCatching { (context.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
 
     private fun scheduleIdleUnload(minutes: Int) {
         if (minutes <= 0) return

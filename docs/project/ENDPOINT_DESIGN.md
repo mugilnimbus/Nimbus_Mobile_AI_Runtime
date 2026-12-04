@@ -48,6 +48,7 @@ The runtime serves any app on the phone through one API. That API is the same AP
 | Stored by the runtime | SHA-256 hash only, with package name and certificate digest |
 | Lifetime | Access token 24 h; renewed through the intent or the Binder call, where the runtime verifies the app |
 | Revocation | Apps screen; uninstalling the app revokes its tokens |
+| Consent lifetime | Access lasts until the user removes it. A silent renewal gives a new token only to the same package with the same signing key, and never turns the endpoint on |
 | Scopes | `chat`, `vision`, `audio`, `embeddings`, `sessions`, `tools` |
 | Limits per app | Requests per minute, tokens per day, maximum context, priority (foreground or background) |
 
@@ -73,10 +74,17 @@ Errors use the OpenAI error shape: `{"error": {"type", "code", "message"}}`. HTT
 | A web page in the phone's browser calls `127.0.0.1` | Reject any request with an `Origin` header, and any `Host` other than `127.0.0.1` or `localhost` (DNS rebinding) |
 | Another device on Wi-Fi calls the port | Bind to `127.0.0.1` only, never to `0.0.0.0` |
 | An app steals another app's token | Tokens live in each app's private storage; they are short-lived; the `LocalSocket` path also checks the UID |
-| An app reads another app's sessions | Every session belongs to one token and one package; other callers get 404 |
+| An app reads another app's sessions | Every session belongs to one app UID; other callers get 404. Accepted: an app's HTTP and Binder sessions share its UID, so its Binder client dying also closes its HTTP sessions |
 | An app uses the model all day and drains the battery | Per-app limits, background priority, thermal policy, usage shown on the Apps screen |
 | A port scan finds the runtime | The server runs only while at least one app has a grant and the user has turned the endpoint on |
 | Prompts or answers leak into logs | No request or response text is logged; only counts and timings |
+| An app opens many connections and sends nothing | 15 s read timeout; 4 workers and 8 queued connections, extra connections are closed |
+| An unknown caller sends a large body | Host, Origin and token are checked before the body is read |
+| One app holds every worker | At most 2 running requests per app; more get 429 |
+| Large or many attachments exhaust memory | Attachment count and size limits from Settings are checked before decoding; at most 200 earlier turns and 200,000 characters per chat request |
+| An overlay app tricks the user into tapping Allow | The consent screen hides overlays, ignores obscured touches, blocks screenshots, and shows the package name; the app's reason is marked as unchecked |
+| A runtime update hides apps from the runtime (Android package visibility) | `QUERY_ALL_PACKAGES`, so verification sees each allowed app; the runtime is distributed outside Google Play |
+| Another app takes port 8765 or the socket name first, and collects tokens | The runtime opens both or neither and shows the failure on the Apps screen. Clients that need certainty use the LocalSocket and check `LocalSocket.getPeerCredentials().uid` equals the UID of package `com.nimbus.ai.runtime` before sending the token. Accepted risk on TCP: a token sent to a squatter is valid until it expires (24 h) or the user removes access |
 
 ## Server lifecycle on the phone
 

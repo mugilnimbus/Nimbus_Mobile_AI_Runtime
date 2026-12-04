@@ -16,8 +16,13 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * OpenAI-compatible HTTP endpoint for apps on this phone. It listens on 127.0.0.1 only,
@@ -27,29 +32,48 @@ import java.util.concurrent.atomic.AtomicBoolean
 class LocalEndpointServer(private val context: Context, private val engine: RuntimeEngine, val port: Int = DEFAULT_PORT) {
     private val tokens = EndpointTokenStore(context)
     private val limiter = RequestRateLimiter()
-    private val workers = Executors.newFixedThreadPool(4)
+    // A fixed number of workers and a short queue: extra connections are closed, not queued without limit.
+    private val workers = ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(QUEUED_CONNECTIONS))
+    private val inFlight = ConcurrentHashMap<String, AtomicInteger>()
     private val running = AtomicBoolean(false)
     private var tcp: ServerSocket? = null
     private var local: LocalServerSocket? = null
 
+    /** Opens both listeners, or neither: if one cannot open, the other is closed and the error is thrown. */
     fun start() {
         if (!running.compareAndSet(false, true)) return
-        val server = ServerSocket(port, 16, InetAddress.getByName("127.0.0.1")).also { tcp = it }
-        Thread({
-            while (running.get()) {
-                val socket = runCatching { server.accept() }.getOrNull() ?: break
-                workers.execute { socket.use { handle(it.getInputStream(), it.getOutputStream(), peerUid = null) } }
-            }
-        }, "endpoint-tcp").start()
-        val socketServer = LocalServerSocket(LOCAL_SOCKET_NAME).also { local = it }
-        Thread({
-            while (running.get()) {
-                val socket = runCatching { socketServer.accept() }.getOrNull() ?: break
-                workers.execute {
-                    socket.use { handle(it.inputStream, it.outputStream, peerUid = runCatching { it.peerCredentials.uid }.getOrDefault(-1)) }
+        try {
+            File(context.cacheDir, ATTACHMENT_DIRECTORY).deleteRecursively()
+            val server = ServerSocket(port, 16, InetAddress.getByName("127.0.0.1")).also { tcp = it }
+            val socketServer = LocalServerSocket(LOCAL_SOCKET_NAME).also { local = it }
+            Thread({
+                while (running.get()) {
+                    val socket = runCatching { server.accept() }.getOrNull() ?: break
+                    socket.soTimeout = READ_TIMEOUT_MILLIS
+                    dispatch(socket) { socket.use { handle(it.getInputStream(), it.getOutputStream(), peerUid = null) } }
                 }
-            }
-        }, "endpoint-local").start()
+            }, "endpoint-tcp").start()
+            Thread({
+                while (running.get()) {
+                    val socket = runCatching { socketServer.accept() }.getOrNull() ?: break
+                    socket.soTimeout = READ_TIMEOUT_MILLIS
+                    dispatch(socket) {
+                        socket.use { handle(it.inputStream, it.outputStream, peerUid = runCatching { it.peerCredentials.uid }.getOrDefault(-1)) }
+                    }
+                }
+            }, "endpoint-local").start()
+        } catch (error: Throwable) {
+            stop()
+            throw error
+        }
+    }
+
+    private fun dispatch(socket: java.io.Closeable, work: () -> Unit) {
+        try {
+            workers.execute(work)
+        } catch (_: RejectedExecutionException) {
+            runCatching { socket.close() }
+        }
     }
 
     fun stop() {
@@ -60,14 +84,15 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         local = null
     }
 
-    private class HttpRequest(val method: String, val path: String, val headers: Map<String, String>, val body: ByteArray)
+    private class HttpRequest(val method: String, val path: String, val headers: Map<String, String>, var body: ByteArray = ByteArray(0))
 
     private class HttpError(val status: Int, val type: String, val code: String, message: String) : Exception(message)
 
     private fun handle(input: InputStream, output: OutputStream, peerUid: Int?) {
         val response = Response(output)
         try {
-            val request = readRequest(BufferedInputStream(input))
+            val stream = BufferedInputStream(input)
+            val request = readHead(stream)
             if (peerUid == null && !loopbackRequestAllowed(request.headers["host"], request.headers["origin"], port)) {
                 throw HttpError(403, "permission_error", "browser_or_foreign_host", "Requests from browsers or other hosts are refused")
             }
@@ -81,7 +106,18 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
             if (!limiter.allow(grant.packageName, grant.requestsPerMinute, System.currentTimeMillis())) {
                 throw HttpError(429, "rate_limit_error", "rate_limited", "Too many requests from this app; retry in a minute")
             }
-            route(request, grant, response)
+            // The body is read only after the caller is known, so an unknown caller cannot make the runtime hold a large body.
+            request.body = readBody(stream, request.headers)
+            val running = inFlight.computeIfAbsent(grant.packageName) { AtomicInteger() }
+            if (running.incrementAndGet() > MAX_CONCURRENT_PER_APP) {
+                running.decrementAndGet()
+                throw HttpError(429, "rate_limit_error", "too_many_concurrent", "This app already has $MAX_CONCURRENT_PER_APP requests running")
+            }
+            try {
+                route(request, grant, response)
+            } finally {
+                running.decrementAndGet()
+            }
         } catch (error: HttpError) {
             response.json(error.status, errorBody(error.type, error.code, error.message))
         } catch (error: RuntimeSessionException) {
@@ -98,8 +134,8 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         val path = request.path.substringBefore('?')
         val sessionPath = Regex("^/v1/nimbus/sessions/([0-9a-fA-F-]{36})(/messages)?$").find(path)
         when {
-            request.method == "GET" && path == "/v1/models" -> response.json(200, models())
-            request.method == "GET" && path == "/v1/nimbus/status" -> response.json(200, status())
+            request.method == "GET" && path == "/v1/models" -> response.json(200, models().also { requireScope(grant, EndpointScope.CHAT) })
+            request.method == "GET" && path == "/v1/nimbus/status" -> response.json(200, status(grant).also { requireScope(grant, EndpointScope.CHAT) })
             request.method == "POST" && path == "/v1/chat/completions" -> chatCompletions(request.json(), grant, response)
             request.method == "POST" && path == "/v1/embeddings" -> throw HttpError(
                 501, "not_implemented", "embeddings_unavailable", "Embeddings are planned; this runtime version has no embedding model"
@@ -124,9 +160,10 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         }))
     }
 
-    private fun status(): JSONObject = engine.metrics.value.let { metrics ->
+    /** Shows only this app's own sessions, not other apps' activity. */
+    private fun status(grant: EndpointGrant): JSONObject = engine.metrics.value.let { metrics ->
         JSONObject().put("phase", metrics.phase.name).put("backend", metrics.backend).put("model", metrics.activeModel ?: JSONObject.NULL)
-            .put("openSessions", engine.openSessionCount())
+            .put("openSessions", engine.openSessionCount(grant.uid))
     }
 
     /** Stateless chat: a temporary session holds the earlier turns and is closed after the answer. */
@@ -235,6 +272,9 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         val last = dialog.lastOrNull()?.takeIf { it.role == "user" }
             ?: throw HttpError(400, "invalid_request_error", "last_message_not_user", "The last message must have role user")
         val history = dialog.dropLast(1).map { (if (it.role == "assistant") RUNTIME_HISTORY_MODEL_ROLE else "user") to textOf(it.content) }
+        if (history.size > MAX_HISTORY_TURNS || history.sumOf { it.second.length } > MAX_HISTORY_CHARACTERS) {
+            throw HttpError(400, "invalid_request_error", "history_too_long", "Send at most $MAX_HISTORY_TURNS earlier turns and $MAX_HISTORY_CHARACTERS characters; use /v1/nimbus/sessions for long conversations")
+        }
         return ParsedChat(system, history, last)
     }
 
@@ -249,7 +289,10 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
     private fun userContent(turn: ChatTurn, grant: EndpointGrant, files: MutableList<File>): UserContent {
         val attachments = mutableListOf<ChatAttachment>()
         val capabilities = mutableSetOf(ModelCapability.TEXT)
+        val limits = RuntimeSettingsStore(context).load()
         (turn.content as? JSONArray)?.let { parts ->
+            val count = (0 until parts.length()).count { parts.optJSONObject(it)?.optString("type") in setOf("image_url", "input_audio") }
+            if (count > limits.maxImages) throw HttpError(400, "invalid_request_error", "too_many_attachments", "Send at most ${limits.maxImages} images or audio clips per message")
             for (index in 0 until parts.length()) {
                 val part = parts.optJSONObject(index) ?: continue
                 when (part.optString("type")) {
@@ -257,13 +300,13 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
                         requireScope(grant, EndpointScope.VISION)
                         val url = part.optJSONObject("image_url")?.optString("url").orEmpty()
                         if (!url.startsWith("data:image/")) throw HttpError(400, "invalid_request_error", "image_not_inline", "Send images as data:image/...;base64 URLs")
-                        attachments += ChatAttachment(writeTemp(url.substringAfter("base64,"), ".image", files).absolutePath, "image-$index", ModelCapability.VISION)
+                        attachments += ChatAttachment(writeTemp(url.substringAfter("base64,"), ".image", files, limits.maxAttachmentMegabytes).absolutePath, "image-$index", ModelCapability.VISION)
                         capabilities += ModelCapability.VISION
                     }
                     "input_audio" -> {
                         requireScope(grant, EndpointScope.AUDIO)
                         val data = part.optJSONObject("input_audio")?.optString("data").orEmpty()
-                        attachments += ChatAttachment(writeTemp(data, ".audio", files).absolutePath, "audio-$index", ModelCapability.AUDIO)
+                        attachments += ChatAttachment(writeTemp(data, ".audio", files, limits.maxAttachmentMegabytes).absolutePath, "audio-$index", ModelCapability.AUDIO)
                         capabilities += ModelCapability.AUDIO
                     }
                 }
@@ -275,11 +318,15 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         return UserContent(text, attachments, capabilities)
     }
 
-    private fun writeTemp(base64: String, suffix: String, files: MutableList<File>): File {
+    private fun writeTemp(base64: String, suffix: String, files: MutableList<File>, limitMegabytes: Int): File {
+        // Base64 holds 3 bytes in 4 characters; check the size before decoding.
+        if (base64.length / 4L * 3 > limitMegabytes * 1_048_576L) {
+            throw HttpError(413, "invalid_request_error", "attachment_too_large", "Attachments are limited to $limitMegabytes MB")
+        }
         val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrElse {
             throw HttpError(400, "invalid_request_error", "invalid_base64", "Attachment data is not valid base64")
         }
-        val directory = File(context.cacheDir, "endpoint_attachments").apply { mkdirs() }
+        val directory = File(context.cacheDir, ATTACHMENT_DIRECTORY).apply { mkdirs() }
         return File.createTempFile("http-", suffix, directory).also { it.writeBytes(bytes); files += it }
     }
 
@@ -291,7 +338,7 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         throw HttpError(400, "invalid_request_error", "invalid_json", "The request body is not a JSON object")
     }
 
-    private fun readRequest(input: BufferedInputStream): HttpRequest {
+    private fun readHead(input: BufferedInputStream): HttpRequest {
         fun line(): String {
             val bytes = java.io.ByteArrayOutputStream()
             while (true) {
@@ -311,6 +358,10 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
             if (headers.size > 64) throw HttpError(431, "invalid_request_error", "too_many_headers", "Too many headers")
             headers[header.substringBefore(':').trim().lowercase()] = header.substringAfter(':', "").trim()
         }
+        return HttpRequest(start[0].uppercase(), start[1], headers)
+    }
+
+    private fun readBody(input: BufferedInputStream, headers: Map<String, String>): ByteArray {
         val length = headers["content-length"]?.toLongOrNull() ?: 0L
         if (length < 0 || length > MAX_BODY_BYTES) throw HttpError(413, "invalid_request_error", "body_too_large", "The request body is larger than ${MAX_BODY_BYTES / 1_048_576} MB")
         val body = ByteArray(length.toInt())
@@ -320,7 +371,7 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
             if (n < 0) throw IOException("Body ended early")
             read += n
         }
-        return HttpRequest(start[0].uppercase(), start[1], headers, body)
+        return body
     }
 
     private class Response(private val output: OutputStream) {
@@ -362,6 +413,13 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         const val DEFAULT_PORT = 8765
         const val LOCAL_SOCKET_NAME = "nimbus-runtime"
         private const val MAX_HEADER_LINE = 8_192
+        private const val WORKERS = 4
+        private const val QUEUED_CONNECTIONS = 8
+        private const val MAX_CONCURRENT_PER_APP = 2
+        private const val READ_TIMEOUT_MILLIS = 15_000
+        private const val MAX_HISTORY_TURNS = 200
+        private const val MAX_HISTORY_CHARACTERS = 200_000
+        private const val ATTACHMENT_DIRECTORY = "endpoint_attachments"
         private const val MAX_BODY_BYTES = 24L * 1_048_576
         private const val DEFAULT_SYSTEM_PROMPT = "You are a helpful, accurate, private on-device assistant."
     }

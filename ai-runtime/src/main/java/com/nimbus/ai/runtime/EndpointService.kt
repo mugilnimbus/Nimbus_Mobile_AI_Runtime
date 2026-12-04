@@ -29,9 +29,12 @@ class EndpointService : Service() {
             val created = LocalEndpointServer(applicationContext, RuntimeCoordinator.get(applicationContext).engine)
             val started = runCatching { created.start() }
             if (started.isFailure) {
+                // start() closes whatever it opened. The most likely cause is another app holding the port or socket name.
+                lastStartError = "Could not open 127.0.0.1:${LocalEndpointServer.DEFAULT_PORT} or the local socket. Another app may be using it."
                 stopEverything()
                 return START_NOT_STICKY
             }
+            lastStartError = null
             server = created
             running = true
         }
@@ -73,6 +76,9 @@ class EndpointService : Service() {
         private const val NOTIFICATION_ID = 41
         private const val ACTION_STOP = "com.nimbus.ai.runtime.STOP_ENDPOINT"
         @Volatile var running = false
+            private set
+        /** Why the last start failed, for the Apps screen; null after a good start. */
+        @Volatile var lastStartError: String? = null
             private set
 
         fun start(context: Context) {

@@ -3,7 +3,9 @@ package com.nimbus.ai.runtime
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 
 /**
  * Consent screen for the local endpoint. An app starts it with
@@ -14,6 +16,8 @@ import android.os.Bundle
 class AccessActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Another app must not cover this screen to trick the user into tapping Allow.
+        if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
         val caller = callingActivity?.packageName
         if (caller == null || caller == packageName) return finishWith(RESULT_CANCELED, "Start this screen with startActivityForResult")
         val identity = appIdentity(this, caller) ?: return finishWith(RESULT_CANCELED, "The calling app is not installed")
@@ -23,25 +27,34 @@ class AccessActivity : Activity() {
         val store = EndpointTokenStore(this)
         val existing = store.grants().firstOrNull { it.packageName == caller && it.certificateSha256 == identity.certificateSha256 }
         if (existing != null && existing.scopes.containsAll(requested)) {
-            // Same app, same signing key, nothing new asked: renew without asking again.
-            return grant(store, caller, existing.scopes)
+            // Access lasts until the user removes it; only the token is short-lived. Same app, same key, nothing new: renew silently.
+            // A silent renewal never turns the endpoint on, so the user's "Turn off" stays in force.
+            return grant(store, caller, existing.scopes, userApproved = false)
         }
-        val reason = intent.getStringExtra("reason")?.take(200)?.let { "\n\nReason given by the app: $it" }.orEmpty()
-        AlertDialog.Builder(this)
+        val reason = intent.getStringExtra("reason")?.take(200)?.let { "\n\nThe app says (not checked by the runtime): \"$it\"" }.orEmpty()
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Allow ${identity.label} to use the on-device model?")
             .setMessage(
-                "It will be able to:\n" + requested.joinToString("\n") { "• ${it.label}" } +
+                "App: $caller\n\nIt will be able to:\n" + requested.joinToString("\n") { "• ${it.label}" } +
                     "\n\nEverything stays on this phone. You can remove access in Nimbus AI Runtime at any time." + reason
             )
-            .setPositiveButton("Allow") { _, _ -> grant(store, caller, requested) }
+            .setPositiveButton("Allow") { _, _ -> grant(store, caller, requested, userApproved = true) }
             .setNegativeButton("Don't allow") { _, _ -> finishWith(RESULT_CANCELED, "The user did not allow access") }
             .setOnCancelListener { finishWith(RESULT_CANCELED, "The user did not allow access") }
-            .show()
+            .create()
+        dialog.setOnShowListener {
+            dialog.window?.let { window ->
+                if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
+                window.decorView.filterTouchesWhenObscured = true
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+        dialog.show()
     }
 
-    private fun grant(store: EndpointTokenStore, caller: String, scopes: Set<EndpointScope>) {
+    private fun grant(store: EndpointTokenStore, caller: String, scopes: Set<EndpointScope>, userApproved: Boolean) {
         val (token, grant) = store.issue(caller, scopes)
-        EndpointService.start(this)
+        if (userApproved) EndpointService.start(this)
         setResult(
             RESULT_OK,
             Intent()
