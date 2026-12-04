@@ -111,6 +111,9 @@ class RuntimeEngine(private val context: Context) : Closeable {
         sessions[key]?.snapshot() ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session is not open")
     }
 
+    /** Open sessions per client name, for the Apps screen. */
+    fun sessionsByClient(): Map<String, Int> = synchronized(sessionLock) { sessions.values.groupingBy { it.config.clientName }.eachCount() }
+
     fun openSessionCount(): Int = synchronized(sessionLock) { sessions.size }
 
     fun hasOpenSessions(): Boolean = synchronized(sessionLock) { sessions.isNotEmpty() }
