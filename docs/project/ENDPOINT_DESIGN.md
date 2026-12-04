@@ -13,7 +13,7 @@ Status: **Implemented** in runtime 1.0.0, except where a row says Planned.
 | `/v1/nimbus/sessions` open, two turns, delete | Context kept between turns |
 | OpenAI Python SDK 1.109.1 | `models.list`, `chat.completions.create`, streaming work unchanged |
 | LocalSocket with a token from another app | 403 `wrong_app` |
-| `POST /v1/embeddings` | 501 until an embedding model is added (Planned) |
+| `POST /v1/embeddings` | 200 with EmbeddingGemma 2; 0.84 s first request, 56 ms after; missing scope 403 |
 
 The runtime serves any app on the phone through one API. That API is the same API that cloud and desktop LLM servers use. An app changes only the base URL and the token to move between the phone, a private server and a cloud provider.
 

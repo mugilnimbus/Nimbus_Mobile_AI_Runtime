@@ -1,6 +1,6 @@
 # Runtime improvement plan
 
-Status: **Built.** Slices 1, 2, 3, 5 and 6 are done. In slice 4, image and audio work; embeddings wait for a LiteRT-LM upgrade ([SPIKES.md](SPIKES.md)).
+Status: **Built.** All six slices are done. A vector store stays in each RAG app ([SPIKES.md](SPIKES.md)).
 
 Test device: Snapdragon 8 Elite (SM8750) · 16 GB RAM · Android 17 · Gemma 4 E2B · LiteRT-LM 0.16.1
 
@@ -23,7 +23,7 @@ Test device: Snapdragon 8 Elite (SM8750) · 16 GB RAM · Android 17 · Gemma 4 E
 | 1 | Benchmark and baseline | `bench/` client app and host script; baseline numbers in the README | Done |
 | 2 | Engine tuning | Backend choice by measurement, CPU threads, MTP, encoders loaded only when a session needs them, real token counts | Done: GPU first with a crash guard, MTP on, 4,096 context, exact token counts. NPU blocked |
 | 3 | Mobile lifecycle | Client death detection, memory pressure, thermal policy, foreground service while generating, idle unload | Done |
-| 4 | Inputs and RAG base | Image and audio checks in the benchmark; embeddings API and on-device vector store (spike first) | Image and audio done; embeddings deferred |
+| 4 | Inputs and RAG base | Image and audio checks in the benchmark; embeddings API and on-device vector store (spike first) | Done: image, audio, and `/v1/embeddings`; no vector store in the runtime |
 | 5 | UI redesign | New screens and controls, agreed on the first screen | Done: Home, Chat, Models, Apps, Settings |
 | 6 | Secure local endpoint | OpenAI-compatible `/v1` on `127.0.0.1` and a `LocalSocket`, per-app consent and tokens; see [ENDPOINT_DESIGN.md](ENDPOINT_DESIGN.md) | Done |
 
@@ -84,5 +84,5 @@ Each case runs 5 times after one warm-up. Tables show the median and p95.
 |---|---|
 | No NPU build of Gemma 4 E2B for SM8750 | Spike in slice 2; GPU is the fallback |
 | USB charging hides real energy use | Energy runs use wireless adb with the cable removed |
-| An embedding model for RAG is not chosen | Spike in slice 4 |
+| An embedding model for RAG is not chosen | Done: EmbeddingGemma 2 Text 270M |
 | A contract change breaks Finance | Contract version 2 keeps version 1 calls working |

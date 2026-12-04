@@ -13,6 +13,7 @@ Each version lists what was added, changed, fixed and removed.
 - Battery saver, Balanced and Fast presets in Settings.
 - The model unloads after a set number of idle minutes, and when Android needs memory.
 - A benchmark app and script in `bench/`.
+- `POST /v1/embeddings` with EmbeddingGemma 2 Text 270M, for on-device search and RAG.
 
 ### Changed
 
@@ -21,6 +22,12 @@ Each version lists what was added, changed, fixed and removed.
 - Sessions close when their app stops.
 - Token counts come from the engine, not an estimate.
 - The phone pauses new requests when it is too hot.
+- LiteRT-LM 0.19.1 (was 0.16.1).
+
+### Security
+
+- The endpoint closes idle connections, limits running requests per app, and checks the caller before reading the body.
+- The consent screen hides overlays and shows the package name.
 
 - The Runtime is its own public repository under Apache-2.0, separate from Nimbus Finance.
 - Release APKs are GitHub Release files, not tracked files.

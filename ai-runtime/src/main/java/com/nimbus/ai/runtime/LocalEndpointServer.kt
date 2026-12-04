@@ -137,9 +137,7 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
             request.method == "GET" && path == "/v1/models" -> response.json(200, models().also { requireScope(grant, EndpointScope.CHAT) })
             request.method == "GET" && path == "/v1/nimbus/status" -> response.json(200, status(grant).also { requireScope(grant, EndpointScope.CHAT) })
             request.method == "POST" && path == "/v1/chat/completions" -> chatCompletions(request.json(), grant, response)
-            request.method == "POST" && path == "/v1/embeddings" -> throw HttpError(
-                501, "not_implemented", "embeddings_unavailable", "Embeddings are planned; this runtime version has no embedding model"
-            )
+            request.method == "POST" && path == "/v1/embeddings" -> embeddings(request.json(), grant, response)
             request.method == "POST" && path == "/v1/nimbus/sessions" -> openNimbusSession(request.json(), grant, response)
             sessionPath != null && request.method == "POST" && sessionPath.groupValues[2] == "/messages" ->
                 sendToSession(sessionPath.groupValues[1], request.json(), grant, response)
@@ -150,6 +148,33 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
             }
             else -> throw HttpError(404, "invalid_request_error", "not_found", "No route for ${request.method} $path")
         }
+    }
+
+    /** OpenAI-compatible embeddings. Vectors are normalized, so a dot product is the cosine similarity. */
+    private fun embeddings(body: JSONObject, grant: EndpointGrant, response: Response) {
+        requireScope(grant, EndpointScope.EMBEDDINGS)
+        val texts = runCatching { embeddingInputs(body.opt("input")) }.getOrElse {
+            throw HttpError(400, "invalid_request_error", "invalid_input", it.message ?: "Invalid input")
+        }
+        val dimensions = if (body.has("dimensions")) body.optInt("dimensions", -1).also {
+            if (it !in RuntimeEmbeddings.SUPPORTED_DIMENSIONS) {
+                throw HttpError(400, "invalid_request_error", "invalid_dimensions", "dimensions must be one of ${RuntimeEmbeddings.SUPPORTED_DIMENSIONS.sorted()}")
+            }
+        } else null
+        val base64 = when (val format = body.optString("encoding_format", "float")) {
+            "float" -> false
+            "base64" -> true
+            else -> throw HttpError(400, "invalid_request_error", "invalid_encoding_format", "encoding_format must be float or base64, not $format")
+        }
+        val result = runBlocking { RuntimeCoordinator.get(context).embeddings.embed(texts, dimensions, body.optString("model").takeIf { it.isNotBlank() }) }
+        response.json(200, JSONObject()
+            .put("object", "list")
+            .put("model", result.modelId)
+            .put("data", JSONArray(result.vectors.mapIndexed { index, vector ->
+                JSONObject().put("object", "embedding").put("index", index)
+                    .put("embedding", if (base64) embeddingBase64(vector) else JSONArray(vector.map { it.toDouble() }))
+            }))
+            .put("usage", JSONObject().put("prompt_tokens", result.estimatedTokens).put("total_tokens", result.estimatedTokens)))
     }
 
     private fun models(): JSONObject {

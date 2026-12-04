@@ -349,7 +349,8 @@ private fun ModelCard(model: InstalledModel, active: Boolean, vm: RuntimeViewMod
             }
             Text("${model.license} · ${model.source}\nSHA-256 ${model.sha256.take(16)}…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!active) Button(onClick = { vm.activate(model.id) }, modifier = Modifier.weight(1f)) { Text("Activate") }
+                if (model.isEmbedding) Text("Used by apps for search (/v1/embeddings)", Modifier.weight(1f).align(Alignment.CenterVertically), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                else if (!active) Button(onClick = { vm.activate(model.id) }, modifier = Modifier.weight(1f)) { Text("Activate") }
                 OutlinedButton(onClick = { vm.delete(model.id) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Delete, null, Modifier.size(18.dp)); Text(" Remove") }
             }
         }

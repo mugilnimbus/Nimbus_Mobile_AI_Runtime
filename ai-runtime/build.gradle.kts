@@ -42,7 +42,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
     // LiteRT-LM 0.16.1's published bytecode calls the SendChannel default-method
     // bridge emitted by coroutines 1.11.0. Its POM still declares 1.9.0, which
     // crashes at the end of every generation with NoSuchMethodError.

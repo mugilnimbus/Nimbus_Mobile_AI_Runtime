@@ -186,6 +186,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
                         ModelCapability.TEXT -> Content.Text(
                             File(attachment.path).readText().take(record.config.settings.maxTextAttachmentCharacters)
                         )
+                        ModelCapability.EMBEDDING -> throw RuntimeSessionException("INVALID_ATTACHMENT", "Embedding is not an attachment type")
                     }
                 } + Content.Text(message.modelContent())
                 update(RuntimePhase.GENERATING, "Generating response", model.name)
@@ -707,6 +708,7 @@ internal fun modelContentFor(role: String, content: String, toolCallId: String?)
 
 class RuntimeCoordinator private constructor(context: Context) {
     val engine = RuntimeEngine(context.applicationContext)
+    val embeddings = RuntimeEmbeddings(context.applicationContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     init {
@@ -714,11 +716,11 @@ class RuntimeCoordinator private constructor(context: Context) {
         context.applicationContext.registerComponentCallbacks(object : ComponentCallbacks2 {
             @Suppress("DEPRECATION")
             override fun onTrimMemory(level: Int) {
-                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) scope.launch { engine.releaseEngineIfIdle("Android asked for memory") }
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) scope.launch { embeddings.release(); engine.releaseEngineIfIdle("Android asked for memory") }
             }
             override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = Unit
             @Deprecated("Deprecated in Java")
-            override fun onLowMemory() { scope.launch { engine.releaseEngineIfIdle("Android reported low memory") } }
+            override fun onLowMemory() { scope.launch { embeddings.release(); engine.releaseEngineIfIdle("Android reported low memory") } }
         })
     }
 

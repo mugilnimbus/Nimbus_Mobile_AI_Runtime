@@ -219,6 +219,7 @@ class InferenceService : Service() {
                 ModelCapability.VISION -> ".image"
                 ModelCapability.AUDIO -> ".audio"
                 ModelCapability.TEXT -> ".txt"
+                ModelCapability.EMBEDDING -> throw RuntimeSessionException("INVALID_ATTACHMENT", "Embedding is not an attachment type")
             }
             val directory = File(cacheDir, "service_attachments").apply { mkdirs() }
             val file = File.createTempFile("session-", suffix, directory)

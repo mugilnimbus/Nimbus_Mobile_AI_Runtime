@@ -36,6 +36,7 @@ class RuntimeModelStore(private val context: Context) {
 
     fun activate(id: String): InstalledModel {
         val model = installed().firstOrNull { it.id == id } ?: error("That model is no longer installed")
+        require(!model.isEmbedding) { "${model.name} makes embeddings for apps; it cannot be the chat model" }
         preferences.edit().putString("active_id", id).apply()
         return model
     }
@@ -113,7 +114,8 @@ class RuntimeModelStore(private val context: Context) {
             require(temp.renameTo(finalFile)) { "The downloaded model could not be installed" }
             val model = InstalledModel(catalog.id, catalog.title, finalFile.name, finalFile.length(), sha,
                 catalog.capabilities, catalog.contextWindow, catalog.license, catalog.source)
-            clearPending(); saveModel(model); activate(model.id)
+            clearPending(); saveModel(model)
+            if (model.isEmbedding) model else activate(model.id)
         }.onFailure { failure ->
             // A completed but invalid file must not be hashed again every second or
             // offered as an installable model. Android may preallocate the final file
@@ -142,7 +144,7 @@ class RuntimeModelStore(private val context: Context) {
         if (deleted) {
             val remaining = installed().filterNot { it.id == id }
             writeIndex(remaining)
-            if (preferences.getString("active_id", null) == id) preferences.edit().putString("active_id", remaining.firstOrNull()?.id).apply()
+            if (preferences.getString("active_id", null) == id) preferences.edit().putString("active_id", remaining.firstOrNull { !it.isEmbedding }?.id).apply()
         }
         return deleted
     }

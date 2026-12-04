@@ -22,7 +22,13 @@ Sources: [model files](https://huggingface.co/litert-community/gemma-4-E2B-it-li
 
 ## On-device embeddings for personal RAG
 
-Status: **Researched, deferred.** **Decision:** the endpoint answers `POST /v1/embeddings` with 501 until LiteRT-LM is upgraded in its own change.
+Status: **Built.** LiteRT-LM 0.19.1 and EmbeddingGemma 2 Text 270M serve `POST /v1/embeddings`.
+
+| Choice | Reason |
+|---|---|
+| LiteRT-LM 0.19.1, not 0.20.1 | 0.20.1 is compiled for Java 25 (class version 69), which D8 in Android Gradle Plugin 8.7.3 cannot read, and it adds Play AI delivery, Room, WorkManager and Guava. 0.19.1 has the same embedding API with the old dependency set |
+| EmbeddingGemma 2 Text 270M, CPU | 165 MB, Apache-2.0, not gated. On the CPU it never competes with the chat model for the GPU |
+| Measured on the reference phone | First request with model load 0.84 s; later requests 56 ms; 768 dimensions, normalized |
 
 | Question | Finding |
 |---|---|
@@ -31,6 +37,6 @@ Status: **Researched, deferred.** **Decision:** the endpoint answers `POST /v1/e
 | Older route | AI Edge RAG SDK (`localagents-rag`); Google's newer pages point to LiteRT-LM and MediaPipe instead |
 | Model size | EmbeddingGemma: 308 million parameters |
 
-**Next step if approved:** upgrade LiteRT-LM, add the embedding model to the model library, serve `POST /v1/embeddings`, and add an embedding workload to the benchmark. The vector store (collections API) follows.
+**Not built:** a vector store inside the runtime. A RAG app keeps its own vectors and calls `/v1/embeddings`.
 
 Sources: [LiteRT-LM embedding models](https://developers.google.com/edge/litert-lm/embedding_models), [EmbeddingGemma](https://developers.googleblog.com/en/introducing-embeddinggemma/), [EmbeddingGemma 2](https://developers.googleblog.com/en/google-ai-edge-with-embeddinggemma-2/)

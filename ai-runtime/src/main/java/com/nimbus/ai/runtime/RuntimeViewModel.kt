@@ -199,7 +199,7 @@ class RuntimeViewModel(application: Application) : AndroidViewModel(application)
             val pending = store.pending()
             if (pending != null && pending.status == DownloadManager.STATUS_SUCCESSFUL) {
                 _state.value = _state.value.copy(working = true, notice = "Verifying the downloaded model…")
-                store.finishDownload(pending).onSuccess { refresh(); notice("${it.name} verified and activated") }
+                store.finishDownload(pending).onSuccess { refresh(); notice(if (it.isEmbedding) "${it.name} verified and ready for apps" else "${it.name} verified and activated") }
                     .onFailure {
                         refresh()
                         if (it is DownloadStillFinalizingException) {

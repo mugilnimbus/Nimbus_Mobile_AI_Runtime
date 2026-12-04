@@ -5,7 +5,8 @@ import com.nimbus.ai.contract.InferenceProtocol
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class ModelCapability { TEXT, VISION, AUDIO }
+/** EMBEDDING marks a model that turns text into vectors; it is never a chat model. */
+enum class ModelCapability { TEXT, VISION, AUDIO, EMBEDDING }
 enum class RuntimeBackend { AUTO, GPU, CPU }
 enum class RuntimePhase { IDLE, LOADING, READY, GENERATING, ERROR }
 
@@ -249,6 +250,19 @@ val publicModels = listOf(
         source = "litert-community/gemma-4-E2B-it-litert-lm",
         sha256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c",
         deviceNote = "Needs a recent high-memory phone and about 3 GB free"
+    ),
+    CatalogModel(
+        id = "embeddinggemma-2-text-270m",
+        title = "EmbeddingGemma 2 · Text search",
+        description = "Turns text into vectors for on-device search and RAG through /v1/embeddings. Not a chat model.",
+        expectedBytes = 164_626_432L,
+        license = "Apache-2.0",
+        capabilities = setOf(ModelCapability.EMBEDDING),
+        contextWindow = RuntimeEmbeddings.MAX_INPUT_TOKENS,
+        url = "https://huggingface.co/litert-community/embeddinggemma-2-text-270m-litert-lm/resolve/9be6e8b90982095dc05c2bd162e4b954ee4dbac7/embeddinggemma-2-text-270m.litertlm?download=true",
+        source = "litert-community/embeddinggemma-2-text-270m-litert-lm",
+        sha256 = "2d079ee2f6f066b1f368e8d7c819f55214eaef1d0513b312321901f30ab286fb",
+        deviceNote = "165 MB; runs on the CPU and loads only when an app asks for embeddings"
     )
 )
 

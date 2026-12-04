@@ -30,7 +30,7 @@ The Runtime runs inference only. It never executes a client's tools and has no a
 | Client apps | Any app the user allows (local endpoint); apps signed with the same certificate (Binder) |
 | First client | [Nimbus Finance](https://github.com/mugilnimbus/Nimbus_Finance) |
 
-**Planned:** on-device embeddings and a vector store for personal RAG (retrieval-augmented generation), and a published client SDK.
+**Planned:** a published client SDK.
 
 ## Requirements
 
@@ -53,7 +53,9 @@ client.chat.completions.create(model="gemma-4-e2b-it", messages=[{"role": "user"
 | `POST /v1/chat/completions` | Chat, with streaming, image and audio parts |
 | `POST /v1/nimbus/sessions` | Opens a session that keeps its context on the phone |
 | `GET /v1/nimbus/status` | Ready state, backend and thermal state |
-| `POST /v1/embeddings` | Answers 501 until an embedding model is added |
+| `POST /v1/embeddings` | Text embeddings for search and RAG; install EmbeddingGemma 2 in the Models tab first |
+
+For search, embed documents with the prefix `title: none | text: ` and queries with `task: search result | query: `, as the EmbeddingGemma model card recommends. Vectors are normalized, so the dot product is the cosine similarity. `dimensions` may be 128, 256, 512 or 768.
 
 The endpoint listens only on `127.0.0.1`, refuses web pages, and stores only a hash of each token. The design and security checks are in [ENDPOINT_DESIGN.md](docs/project/ENDPOINT_DESIGN.md).
 

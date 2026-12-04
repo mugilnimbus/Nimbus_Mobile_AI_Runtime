@@ -30,8 +30,8 @@ class RuntimeModelContractTest {
     }
 
     @Test
-    fun `curated catalog contains only the requested verified Gemma model`() {
-        assertEquals(1, publicModels.size)
+    fun `curated catalog contains only the requested verified Gemma chat model`() {
+        assertEquals(1, publicModels.count { ModelCapability.TEXT in it.capabilities })
         val gemma = publicModels.single { it.id == "gemma-4-e2b-it" }
         assertTrue(gemma.expectedBytes in 2_000_000_000L..3_000_000_000L)
         assertTrue(gemma.capabilities.containsAll(setOf(ModelCapability.TEXT, ModelCapability.VISION, ModelCapability.AUDIO)))
