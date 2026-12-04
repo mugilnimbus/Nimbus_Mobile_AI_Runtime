@@ -41,12 +41,16 @@ class RuntimeEngine(private val context: Context) : Closeable {
         var messageCount: Int = 0,
         var estimatedContextTokens: Int = estimatedTokenCount(config.systemPrompt.length),
         val history: ArrayDeque<RuntimeHistoryMessage> = ArrayDeque(),
-        val completedRequestIds: ArrayDeque<String> = ArrayDeque()
+        val completedRequestIds: ArrayDeque<String> = ArrayDeque(),
+        /** Set when a user message fits only after the retained history is compacted. */
+        var compactBeforeNextRequest: Boolean = false
     )
 
     private val engineMutex = Mutex()
     private val sessionLock = Any()
     private val sessions = linkedMapOf<RuntimeSessionKey, SessionRecord>()
+    /** Sessions removed to make room; their conversations close at the next engine step. */
+    private val evicted = mutableListOf<SessionRecord>()
     private var engine: Engine? = null
     private var loadedIdentity: String? = null
     private val requestsInEngineOrQueue = AtomicInteger(0)
@@ -60,8 +64,16 @@ class RuntimeEngine(private val context: Context) : Closeable {
             }
             return@synchronized existing.snapshot(created = false)
         }
-        val owned = sessions.keys.count { it.ownerUid == config.key.ownerUid }
-        if (owned >= config.settings.maxSessionsPerClient || sessions.size >= config.settings.maxOpenSessions) {
+        // An app that died or was reinstalled cannot close its sessions, so it may reclaim its own oldest idle one.
+        val owned = sessions.filterKeys { it.ownerUid == config.key.ownerUid }
+        if (owned.size >= config.settings.maxSessionsPerClient || sessions.size >= config.settings.maxOpenSessions) {
+            oldestIdleSession(owned.map { (key, record) -> key to (record.activeRequestId == null) })?.let { key ->
+                sessions.remove(key)?.let { record -> record.state = InferenceProtocol.SESSION_CLOSED; evicted += record }
+            }
+        }
+        if (sessions.count { it.key.ownerUid == config.key.ownerUid } >= config.settings.maxSessionsPerClient ||
+            sessions.size >= config.settings.maxOpenSessions
+        ) {
             throw RuntimeSessionException("SESSION_LIMIT", "Close an existing inference session before opening another")
         }
         SessionRecord(config).also { sessions[config.key] = it }.snapshot(created = true)
@@ -95,6 +107,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
         var usedBackend = "Not loaded"
         try {
             return engineMutex.withLock {
+                closeEvicted()
                 val record = synchronized(sessionLock) {
                     sessions[key] ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session was closed")
                 }
@@ -107,7 +120,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
                     ensureEngine(store.fileFor(model), model, record.config.capabilities, record.config.settings)
                 }
                 usedBackend = _metrics.value.backend
-                if (record.conversation != null && shouldRotateNativeHistory(record, message)) {
+                if (record.compactBeforeNextRequest || (record.conversation != null && shouldRotateNativeHistory(record, message))) {
+                    record.compactBeforeNextRequest = false
                     val retained = compactedRuntimeHistory(
                         record.history.toList(),
                         record.config.settings.retainedHistoryMessages
@@ -221,6 +235,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
         }
         record.conversation?.cancelProcess()
         engineMutex.withLock {
+            closeEvicted()
             runCatching { record.conversation?.close() }
             record.conversation = null
             record.state = InferenceProtocol.SESSION_CLOSED
@@ -229,8 +244,15 @@ class RuntimeEngine(private val context: Context) : Closeable {
         return record.snapshot()
     }
 
+    /** Call only while holding [engineMutex]. */
+    private fun closeEvicted() {
+        val records = synchronized(sessionLock) { evicted.toList().also { evicted.clear() } }
+        records.forEach { record -> runCatching { record.conversation?.close() }; record.conversation = null }
+    }
+
     /** Runtime model/profile changes are safe only when every client explicitly closed its session. */
     suspend fun releaseForReconfiguration(): Boolean = engineMutex.withLock {
+        closeEvicted()
         if (hasOpenSessions()) return@withLock false
         closeEngineOnly()
         _metrics.value = _metrics.value.copy(phase = RuntimePhase.IDLE, backend = "Not loaded", currentTask = "Engine released")
@@ -244,13 +266,24 @@ class RuntimeEngine(private val context: Context) : Closeable {
         }
         if (record.activeRequestId != null) throw RuntimeSessionException("SESSION_BUSY", "This session is already generating a response")
         if (message.requestId in record.completedRequestIds) throw RuntimeSessionException("DUPLICATE_REQUEST", "That request was already completed")
-        if (!sessionContextHasCapacity(
-                currentTokens = record.estimatedContextTokens,
-                messageCharacters = message.content.length,
-                maxOutputTokens = record.config.settings.maxOutputTokens,
-                contextLimit = record.config.contextLimit
-            )) {
-            throw RuntimeSessionException("CONTEXT_EXHAUSTED", "Close this session and open a new one; its context window is full")
+        fun fits(currentTokens: Int) = sessionContextHasCapacity(
+            currentTokens = currentTokens,
+            messageCharacters = message.content.length,
+            maxOutputTokens = record.config.settings.maxOutputTokens,
+            contextLimit = record.config.contextLimit
+        )
+        if (!fits(record.estimatedContextTokens)) {
+            // A new user turn may compact older history first, so check the
+            // compacted size before refusing the request.
+            val compacted = compactedContextTokens(
+                record.config.systemPrompt.length,
+                record.history.toList(),
+                record.config.settings.retainedHistoryMessages
+            )
+            if (message.role != InferenceProtocol.ROLE_USER || !fits(compacted)) {
+                throw RuntimeSessionException("CONTEXT_EXHAUSTED", "Close this session and open a new one; its context window is full")
+            }
+            record.compactBeforeNextRequest = true
         }
         record.activeRequestId = message.requestId
         record.state = InferenceProtocol.SESSION_GENERATING
@@ -463,6 +496,14 @@ internal const val RUNTIME_HISTORY_MODEL_ROLE = "model"
 
 internal fun compactedRuntimeHistory(history: List<RuntimeHistoryMessage>, keepMessages: Int = 2): List<RuntimeHistoryMessage> =
     history.takeLast(keepMessages.coerceAtLeast(0))
+
+/** Estimated context after compaction keeps only the newest retained messages. */
+/** The first idle session in opening order, or null when every session is busy. */
+internal fun <K> oldestIdleSession(sessionsInOpeningOrder: List<Pair<K, Boolean>>): K? =
+    sessionsInOpeningOrder.firstOrNull { (_, idle) -> idle }?.first
+
+internal fun compactedContextTokens(systemPromptCharacters: Int, history: List<RuntimeHistoryMessage>, keepMessages: Int): Int =
+    estimatedTokenCount(systemPromptCharacters + compactedRuntimeHistory(history, keepMessages).sumOf { it.content.length })
 
 internal fun sessionContextHasCapacity(
     currentTokens: Int,

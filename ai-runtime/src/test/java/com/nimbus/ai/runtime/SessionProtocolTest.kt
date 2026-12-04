@@ -69,4 +69,26 @@ class SessionProtocolTest {
 
         assertEquals(history.takeLast(2), compactedRuntimeHistory(history))
     }
+
+    @Test
+    fun `a full session can admit a user turn after compaction`() {
+        val history = listOf(
+            RuntimeHistoryMessage(InferenceProtocol.ROLE_USER, "u".repeat(4_000)),
+            RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, "m".repeat(4_000)),
+            RuntimeHistoryMessage(InferenceProtocol.ROLE_USER, "short"),
+            RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, "answer")
+        )
+        val full = estimatedTokenCount(400 + history.sumOf { it.content.length })
+        assertFalse(sessionContextHasCapacity(full, 100, 384, 2_048))
+        val compacted = compactedContextTokens(400, history, keepMessages = 2)
+        assertEquals(estimatedTokenCount(400 + "short".length + "answer".length), compacted)
+        assertTrue(sessionContextHasCapacity(compacted, 100, 384, 2_048))
+    }
+
+    @Test
+    fun anAppReclaimsItsOldestIdleSessionButNeverABusyOne() {
+        assertEquals("a", oldestIdleSession(listOf("a" to true, "b" to true)))
+        assertEquals("b", oldestIdleSession(listOf("a" to false, "b" to true)))
+        assertEquals(null, oldestIdleSession(listOf("a" to false, "b" to false)))
+    }
 }
