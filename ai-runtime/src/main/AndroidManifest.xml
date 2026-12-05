@@ -18,9 +18,9 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/runtime_data_extraction_rules"
         android:fullBackupContent="@xml/runtime_backup_rules"
-        android:icon="@drawable/ic_ai_runtime"
+        android:icon="@mipmap/ic_launcher"
         android:label="Nimbus AI Runtime"
-        android:roundIcon="@drawable/ic_ai_runtime"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.NimbusRuntime"
         android:usesCleartextTraffic="false">

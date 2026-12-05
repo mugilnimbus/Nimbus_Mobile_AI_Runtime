@@ -14,6 +14,7 @@ Each version lists what was added, changed, fixed and removed.
 - The model unloads after a set number of idle minutes, and when Android needs memory.
 - A benchmark app and script in `bench/`.
 - `POST /v1/embeddings` with EmbeddingGemma 2 Text 270M, for on-device search and RAG.
+- Launcher icon: the Nimbus cloud planet, built by `uv run branding/make_icons.py`.
 
 ### Changed
 
