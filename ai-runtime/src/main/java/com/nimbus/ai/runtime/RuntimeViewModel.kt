@@ -118,7 +118,7 @@ class RuntimeViewModel(application: Application) : AndroidViewModel(application)
                 coordinator.engine.openSession(
                     RuntimeSessionConfig(
                         key = RuntimeSessionKey(chatOwnerUid, sessionId),
-                        clientName = "AI Runtime Chat",
+                        clientName = "Nimbus AI Chat",
                         modelId = snapshot.active.id,
                         capabilities = snapshot.active.capabilities,
                         systemPrompt = snapshot.settings.systemPrompt,

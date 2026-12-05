@@ -36,7 +36,7 @@ class AccessActivity : Activity() {
             .setTitle("Allow ${identity.label} to use the on-device model?")
             .setMessage(
                 "App: $caller\n\nIt will be able to:\n" + requested.joinToString("\n") { "• ${it.label}" } +
-                    "\n\nEverything stays on this phone. You can remove access in Nimbus AI Runtime at any time." + reason
+                    "\n\nEverything stays on this phone. You can remove access in Nimbus AI at any time." + reason
             )
             .setPositiveButton("Allow") { _, _ -> grant(store, caller, requested, userApproved = true) }
             .setNegativeButton("Don't allow") { _, _ -> finishWith(RESULT_CANCELED, "The user did not allow access") }

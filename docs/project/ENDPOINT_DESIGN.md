@@ -1,4 +1,4 @@
-# Runtime endpoint design
+# Nimbus AI endpoint design
 
 Status: **Implemented** in runtime 1.0.0, except where a row says Planned.
 

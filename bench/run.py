@@ -1,4 +1,4 @@
-"""Run the Nimbus AI Runtime benchmark on a connected phone and print result tables.
+"""Run the Nimbus AI benchmark on a connected phone and print result tables.
 
 Usage:
     uv run python bench/run.py --label base --workloads finance,chat,followup,image,audio --cold 5

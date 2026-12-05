@@ -1,10 +1,10 @@
-# Nimbus Mobile AI Runtime
+# Nimbus AI
 
 **How can an Android app use a language model when its data must never leave the phone?**
 
-Nimbus Mobile AI Runtime is an Android app that runs language models on the phone and serves them to other apps as a local endpoint. Prompts, attachments and responses stay on the device.
+Nimbus AI is an Android app that runs language models on the phone and serves them to other apps as a local endpoint. Prompts, attachments and responses stay on the device.
 
-How it works: the Runtime loads one model with LiteRT-LM and keeps an isolated session for each calling app. Apps connect through an OpenAI-compatible endpoint on `127.0.0.1` after the user allows them, or through a Binder interface if they share the Runtime's signing key.
+How it works: Nimbus AI loads one model with LiteRT-LM and keeps an isolated session for each calling app. Apps connect through an OpenAI-compatible endpoint on `127.0.0.1` after the user allows them, or through a Binder interface if they share Nimbus AI's signing key.
 
 ```bash
 git clone https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime.git
@@ -13,13 +13,13 @@ git clone https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime.git
 ## What it does
 
 - Download a supported model, with a pinned revision and a SHA-256 check, or import a local model file.
-- Chat with the model in the Runtime app, with text, image or audio input when the model supports it.
+- Chat with the model in the Nimbus AI app, with text, image or audio input when the model supports it.
 - Serve any app through an OpenAI-compatible endpoint, after the user allows that app on a consent screen.
 - Serve same-signature apps through a Binder session API: open a session, send messages, stream ordered events, cancel, close.
 - Keep each client's sessions separate by Android user ID (UID), so two apps cannot read or close each other's sessions.
 - Report status, token counts and generation time to the client.
 
-The Runtime runs inference only. It never executes a client's tools and has no access to a client's data.
+Nimbus AI runs inference only. It never executes a client's tools and has no access to a client's data.
 
 ## Status
 
@@ -28,7 +28,7 @@ The Runtime runs inference only. It never executes a client's tools and has no a
 | Version | 1.0.0, debug-signed test build |
 | Supported model | Gemma 4 E2B (LiteRT-LM) |
 | Client apps | Any app the user allows (local endpoint); apps signed with the same certificate (Binder) |
-| First client | [Nimbus Finance](https://github.com/mugilnimbus/Nimbus_Finance) |
+| First client | [Venusta](https://github.com/mugilnimbus/Venusta) |
 
 **Planned:** a published client SDK.
 
@@ -93,7 +93,7 @@ Peak runtime memory: 995 MB. Against the first baseline, the Finance first token
 
 | Folder | Holds |
 |---|---|
-| `ai-runtime/` | The Runtime Android app (`com.nimbus.ai.runtime`) |
+| `ai-runtime/` | Nimbus AI Android app (`com.nimbus.ai.runtime`) |
 | `ai-contract/` | The AIDL client contract library |
 | `bench/` | Benchmark app and script; see [bench/README.md](bench/README.md) |
 | `docs/` | Protocol, product intent, architecture and decisions |
@@ -104,6 +104,7 @@ Requirements: JDK 17 and Android SDK Platform 35.
 |---|---|
 | Unit tests | `./gradlew :ai-runtime:testDebugUnitTest --dependency-verification=strict` |
 | Publish the contract to the `.packages` folder beside this repository | `./gradlew :ai-contract:publishReleasePublicationToNimbusContractRepository` |
+| Build the debug APK (Linux or macOS) | `./gradlew :ai-runtime:assembleDebug`, then `adb install -r ai-runtime/build/outputs/apk/debug/ai-runtime-debug.apk` |
 | Build the APK (Windows helper) | `scripts\build-apk.ps1 -NoVersionBump` |
 
 Without `-NoVersionBump`, the helper advances the patch version and version code. It writes APKs to the ignored `var/dist/` folder. Set `NIMBUS_CONTRACT_REPOSITORY` to publish the contract to another local folder.

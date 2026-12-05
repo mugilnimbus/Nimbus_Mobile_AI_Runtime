@@ -1,6 +1,6 @@
-# Nimbus AI Runtime — high-level architecture
+# Nimbus AI — high-level architecture
 
-1. The Runtime UI manages Chat, Models, Runtime telemetry, and Settings.
+1. Nimbus AI UI manages Chat, Models, Nimbus AI telemetry, and Settings.
 2. The model store validates imports/downloads and records capabilities without placing model bytes in app backup.
 3. The session manager owns caller-isolated, explicitly closed conversations.
 4. The inference engine loads Gemma 4 E2B, applies per-session generation settings, and emits ordered streaming events.

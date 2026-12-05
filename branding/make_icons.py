@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pillow>=10"]
 # ///
-"""Builds the Nimbus AI Runtime launcher icon from branding/nimbus-logo.webp.
+"""Builds the Nimbus AI launcher icon from branding/nimbus-logo.webp.
 
 Run from the repository root:  uv run branding/make_icons.py
 The icon uses only the planet, without the NIMBUS text.

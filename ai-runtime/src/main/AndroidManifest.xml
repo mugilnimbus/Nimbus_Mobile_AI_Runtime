@@ -19,7 +19,7 @@
         android:dataExtractionRules="@xml/runtime_data_extraction_rules"
         android:fullBackupContent="@xml/runtime_backup_rules"
         android:icon="@mipmap/ic_launcher"
-        android:label="Nimbus AI Runtime"
+        android:label="Nimbus AI"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.NimbusRuntime"

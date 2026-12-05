@@ -18,6 +18,8 @@ Each version lists what was added, changed, fixed and removed.
 
 ### Changed
 
+- The app is named Nimbus AI. Its Android ID `com.nimbus.ai.runtime`, the contract package and the Binder permission do not change, so it updates in place and keeps its models.
+- Its first client, Nimbus Finance, is now Venusta, in the [mugilnimbus/Venusta](https://github.com/mugilnimbus/Venusta) repository.
 - Auto uses the GPU first. If the GPU crashes the runtime once, Auto uses the CPU on that phone until you try the GPU again. First token for the Finance prompt fell from 5.3 s to 0.7 s.
 - Apps with different needs share one loaded model. The runtime widens the engine and keeps each conversation's history.
 - Sessions close when their app stops.
@@ -30,7 +32,7 @@ Each version lists what was added, changed, fixed and removed.
 - The endpoint closes idle connections, limits running requests per app, and checks the caller before reading the body.
 - The consent screen hides overlays and shows the package name.
 
-- The Runtime is its own public repository under Apache-2.0, separate from Nimbus Finance.
+- Nimbus AI is its own public repository under Apache-2.0, separate from Nimbus Finance.
 - Release APKs are GitHub Release files, not tracked files.
 
 ## 1.0.0

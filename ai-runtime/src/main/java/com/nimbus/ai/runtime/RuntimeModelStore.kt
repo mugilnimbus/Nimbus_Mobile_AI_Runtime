@@ -71,7 +71,7 @@ class RuntimeModelStore(private val context: Context) {
         val target = File(directory, "${model.id}.downloading").also(File::delete)
         val request = DownloadManager.Request(Uri.parse(model.url))
             .setTitle(model.title)
-            .setDescription("Downloading model for Nimbus AI Runtime")
+            .setDescription("Downloading model for Nimbus AI")
             .setMimeType("application/octet-stream")
             .setAllowedOverMetered(true).setAllowedOverRoaming(false)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

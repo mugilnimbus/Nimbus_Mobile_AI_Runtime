@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * Runs benchmark workloads against the Nimbus AI Runtime through its public contract.
+ * Runs benchmark workloads against Nimbus AI through its public contract.
  *
  * Start it with:
  * adb shell am start -n com.nimbus.ai.bench/.BenchActivity --es label base --es workloads finance,chat --ei runs 5 --ei warmup 1

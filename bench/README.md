@@ -1,6 +1,6 @@
-# Runtime benchmark
+# Nimbus AI benchmark
 
-Measures the Nimbus AI Runtime on a real phone through its public Binder contract. The `bench` app is a client like Finance. `run.py` drives it over adb and writes the tables.
+Measures the Nimbus AI on a real phone through its public Binder contract. The `bench` app is a client like Finance. `run.py` drives it over adb and writes the tables.
 
 ## Run
 
@@ -21,7 +21,7 @@ Raw results go to `var/bench/<label>/`. Kept results go to `bench/results/`.
 | Sampling | Temperature 0, seed 7 |
 | Inputs | Synthetic and fixed: a Finance-shaped tool result, a drawn bar chart, a 10 s tone clip |
 | Energy | Battery current sampled every 250 ms; valid only with the cable removed (wireless adb) |
-| Memory | Runtime process PSS (proportional set size), sampled every 2 s |
+| Memory | Nimbus AI process PSS (proportional set size), sampled every 2 s |
 
 ## Workloads
 

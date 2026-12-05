@@ -187,7 +187,7 @@ private fun RuntimeHeader(tab: RuntimeTab, active: InstalledModel?, metrics: Run
                 contentAlignment = Alignment.Center
             ) { Icon(tab.icon, null, tint = Color.White) }
             Column(Modifier.weight(1f)) {
-                Text(if (tab == RuntimeTab.HOME) "Nimbus AI Runtime" else tab.label, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(if (tab == RuntimeTab.HOME) "Nimbus AI" else tab.label, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(active?.name ?: "No active model", maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             RuntimeStatusPill(metrics)

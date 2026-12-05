@@ -1,4 +1,4 @@
-# Runtime improvement plan
+# Nimbus AI improvement plan
 
 Status: **Built.** All six slices are done. A vector store stays in each RAG app ([SPIKES.md](SPIKES.md)).
 
@@ -42,9 +42,9 @@ Test device: Snapdragon 8 Elite (SM8750) · 16 GB RAM · Android 17 · Gemma 4 E
 
 | Metric | Source |
 |---|---|
-| Model load time | Runtime metrics |
+| Model load time | Nimbus AI metrics |
 | Time to first token, p50 and p95 | Bench client clock |
-| Prefill and decode tokens per second | Runtime metrics |
+| Prefill and decode tokens per second | Nimbus AI metrics |
 | Energy per answer | Battery charge counter, phone not charging |
 | Peak memory (PSS) | `dumpsys meminfo` |
 | Battery temperature and thermal status | `dumpsys battery`, `dumpsys thermalservice` |
