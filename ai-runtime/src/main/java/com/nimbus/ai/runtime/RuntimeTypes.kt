@@ -252,6 +252,19 @@ val publicModels = listOf(
         deviceNote = "Needs a recent high-memory phone and about 3 GB free"
     ),
     CatalogModel(
+        id = "gemma-4-e4b-it",
+        title = "Gemma 4 E4B · Vision + audio",
+        description = "Google's larger on-device multimodal model: better answers than E2B, slower and needs more memory.",
+        expectedBytes = 3_486_040_064L,
+        license = "Apache-2.0",
+        capabilities = setOf(ModelCapability.TEXT, ModelCapability.VISION, ModelCapability.AUDIO),
+        contextWindow = 32_768,
+        url = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/80a37bb066c198b9464c839124b8541c33d5463f/gemma-4-E4B-it.litertlm?download=true",
+        source = "litert-community/gemma-4-E4B-it-litert-lm",
+        sha256 = "5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d",
+        deviceNote = "Needs a phone with 12 GB of memory or more and about 4 GB free"
+    ),
+    CatalogModel(
         id = "embeddinggemma-2-text-270m",
         title = "EmbeddingGemma 2 · Text search",
         description = "Turns text into vectors for on-device search and RAG through /v1/embeddings. Not a chat model.",

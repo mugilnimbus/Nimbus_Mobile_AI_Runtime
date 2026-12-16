@@ -15,6 +15,7 @@ Each version lists what was added, changed, fixed and removed.
 - A benchmark app and script in `bench/`.
 - `POST /v1/embeddings` with EmbeddingGemma 2 Text 270M, for on-device search and RAG.
 - Launcher icon: the Nimbus cloud planet, built by `uv run branding/make_icons.py`.
+- Gemma 4 E4B in the download catalog (3.49 GB, pinned revision and SHA-256). It gives better answers than E2B, runs slower and needs a phone with 12 GB of memory or more.
 
 ### Changed
 
@@ -26,6 +27,7 @@ Each version lists what was added, changed, fixed and removed.
 - Token counts come from the engine, not an estimate.
 - The phone pauses new requests when it is too hot.
 - LiteRT-LM 0.19.1 (was 0.16.1).
+- Messages such as "Gemma 4 E4B is active" show above the navigation bar, not behind it.
 
 ### Security
 

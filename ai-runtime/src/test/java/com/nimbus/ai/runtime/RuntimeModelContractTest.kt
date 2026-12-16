@@ -30,8 +30,13 @@ class RuntimeModelContractTest {
     }
 
     @Test
-    fun `curated catalog contains only the requested verified Gemma chat model`() {
-        assertEquals(1, publicModels.count { ModelCapability.TEXT in it.capabilities })
+    fun `curated catalog contains the two verified Gemma chat models`() {
+        assertEquals(setOf("gemma-4-e2b-it", "gemma-4-e4b-it"), publicModels.filter { ModelCapability.TEXT in it.capabilities }.map { it.id }.toSet())
+        val e4b = publicModels.single { it.id == "gemma-4-e4b-it" }
+        assertEquals(3_486_040_064L, e4b.expectedBytes)
+        assertTrue(e4b.expectedBytes < RuntimeModelStore.MAX_MODEL_BYTES)
+        assertEquals("5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d", e4b.sha256)
+        assertTrue(e4b.url.contains("/resolve/80a37bb066c198b9464c839124b8541c33d5463f/"))
         val gemma = publicModels.single { it.id == "gemma-4-e2b-it" }
         assertTrue(gemma.expectedBytes in 2_000_000_000L..3_000_000_000L)
         assertTrue(gemma.capabilities.containsAll(setOf(ModelCapability.TEXT, ModelCapability.VISION, ModelCapability.AUDIO)))

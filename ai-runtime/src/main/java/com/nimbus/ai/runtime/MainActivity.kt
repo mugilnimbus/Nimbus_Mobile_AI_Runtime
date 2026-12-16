@@ -151,7 +151,10 @@ private fun RuntimeApplication(vm: RuntimeViewModel = viewModel()) {
             modifier = Modifier.fillMaxSize(),
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = RuntimeBackground,
-            snackbarHost = { SnackbarHost(snackbar) },
+            // The floating navigation is drawn over the screen, so messages sit above it while it shows.
+            snackbarHost = {
+                SnackbarHost(snackbar, Modifier.padding(bottom = if (keyboardVisible) 0.dp else RuntimeNavigationContentPadding.calculateBottomPadding()))
+            },
             topBar = { RuntimeHeader(tab, state.active, metrics) }
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {

@@ -59,7 +59,7 @@ Model downloads, imports, capabilities, storage checks, SHA-256 verification, GP
 
 Runtime 4.0 exposes every supported LiteRT-LM 0.16.1 loading/conversation control and every Runtime orchestration bound that is safe to vary: text/vision/audio component backends, context (up to 16K in the UI), maximum output, temperature, Top P, Top K, seed, Gemma MTP, thinking and budget, response-format support, prefill-preface behavior, image count, attachment size/text bounds, request timeout, queued requests, global/per-client sessions, native-history rotation/retention, and warm-engine retention. Native decoding workers remain visibly fixed at one because the shared mobile engine is serialized. **Restore all Runtime defaults** resets the complete persisted profile.
 
-The curated download catalog contains only Gemma 4 E2B as requested. The standard Nimbus AI remains application-neutral and can still import compatible `.litertlm` bundles, but Finance assistant and invoice sessions explicitly request stable model ID `gemma-4-e2b-it`.
+The curated download catalog contains Gemma 4 E2B and Gemma 4 E4B. E4B gives better answers, runs slower and needs a phone with 12 GB of memory or more. The standard Nimbus AI remains application-neutral and can still import compatible `.litertlm` bundles, and Venusta's assistant and invoice sessions use the model that is active here.
 
 Every completed stream includes estimated prompt/output/context tokens, model ID/name, backend and elapsed generation time. Nimbus AI monitoring exposes the same safe operational values without logging prompt or response text. Connected applications may present those fields as their own session-telemetry view.
 
