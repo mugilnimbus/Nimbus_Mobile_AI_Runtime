@@ -100,6 +100,7 @@ class InferenceService : Service() {
                 return
             }
             requests[requestKey] = scope.launch {
+                InferenceWorkService.begin(applicationContext)
                 val sequence = AtomicInteger(0)
                 val imported = mutableListOf<File>()
                 try {
@@ -147,6 +148,7 @@ class InferenceService : Service() {
                 } finally {
                     imported.forEach { runCatching { it.delete() } }
                     requests.remove(requestKey)
+                    InferenceWorkService.end(applicationContext)
                 }
             }
         }
@@ -370,8 +372,15 @@ internal fun buildSessionConfig(context: android.content.Context, ownerUid: Int,
         enableResponseFormat = input.optBoolean(
             InferenceProtocol.FIELD_ENABLE_RESPONSE_FORMAT,
             defaults.enableResponseFormat
-        )
-    )
+        ),
+        // Thinking is set for this session only; other apps keep the runtime's own setting.
+        thinkingEnabled = input.optBoolean(InferenceProtocol.FIELD_ENABLE_THINKING, defaults.thinkingEnabled),
+        thinkingTokenBudget = input.optInt(InferenceProtocol.FIELD_THINKING_TOKENS, defaults.thinkingTokenBudget)
+            .coerceIn(0, MAX_THINKING_TOKENS)
+    ).let { settings ->
+        val schema = responseSchema(input) ?: return@let settings
+        settings.copy(enableResponseFormat = true, responseSchema = schema)
+    }
     return RuntimeSessionConfig(
         key = RuntimeSessionKey(ownerUid, sessionId),
         clientName = clientName,
@@ -383,6 +392,18 @@ internal fun buildSessionConfig(context: android.content.Context, ownerUid: Int,
     )
 }
 
+/** The session's reply schema: one JSON object, as text, of at most [MAX_RESPONSE_SCHEMA_CHARACTERS]. */
+internal fun responseSchema(input: JSONObject): String? {
+    val text = input.optString(InferenceProtocol.FIELD_RESPONSE_SCHEMA).takeIf { it.isNotBlank() } ?: return null
+    if (text.length > MAX_RESPONSE_SCHEMA_CHARACTERS) {
+        throw RuntimeSessionException("INVALID_SESSION", "The reply schema must be at most $MAX_RESPONSE_SCHEMA_CHARACTERS characters")
+    }
+    runCatching { JSONObject(text) }.getOrElse {
+        throw RuntimeSessionException("INVALID_SESSION", "The reply schema must be one JSON object")
+    }
+    return text
+}
+
 internal fun requireUuid(value: String, field: String) {
     if (runCatching { UUID.fromString(value) }.isFailure) {
         throw RuntimeSessionException("INVALID_ID", "$field must be a UUID")
@@ -392,5 +413,7 @@ internal fun requireUuid(value: String, field: String) {
 internal const val MIN_CONTEXT_TOKENS = 512
 internal const val MIN_OUTPUT_TOKENS = 32
 internal const val MAX_OUTPUT_TOKENS = 8192
+internal const val MAX_THINKING_TOKENS = 8192
+internal const val MAX_RESPONSE_SCHEMA_CHARACTERS = 16_000
 internal const val MAX_SYSTEM_PROMPT_CHARACTERS = 32_000
 internal const val MAX_MESSAGE_CHARACTERS = 80_000

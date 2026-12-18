@@ -74,7 +74,9 @@ data class RuntimeSettings(
     val thinkingEnabled: Boolean = false,
     val thinkingTokenBudget: Int = 0,
     val prefillPrefaceOnInit: Boolean = false,
-    val enableResponseFormat: Boolean = false
+    val enableResponseFormat: Boolean = false,
+    /** Set per session by the client, never stored: the JSON schema each reply must match. */
+    val responseSchema: String? = null
 )
 
 class RuntimeSettingsStore(context: Context) {

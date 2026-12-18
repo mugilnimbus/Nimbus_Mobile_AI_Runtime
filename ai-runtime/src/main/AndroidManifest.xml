@@ -67,5 +67,13 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local AI inference endpoint on 127.0.0.1 for apps the user allowed" />
         </service>
+        <service
+            android:name=".InferenceWorkService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="On-device AI answers for an app the user is using; stops a minute after the last answer" />
+        </service>
     </application>
 </manifest>

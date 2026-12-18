@@ -13,6 +13,8 @@ Each version lists what was added, changed, fixed and removed.
 - Battery saver, Balanced and Fast presets in Settings.
 - The model unloads after a set number of idle minutes, and when Android needs memory.
 - A benchmark app and script in `bench/`.
+- A session can turn thinking on or off, and set its thinking budget, with `enableThinking` and `thinkingTokens`.
+- A session can send a reply schema with `responseSchema`. LiteRT-LM then decodes only replies that match it.
 - `POST /v1/embeddings` with EmbeddingGemma 2 Text 270M, for on-device search and RAG.
 - Launcher icon: the Nimbus cloud planet, built by `uv run branding/make_icons.py`.
 - Gemma 4 E4B in the download catalog (3.49 GB, pinned revision and SHA-256). It gives better answers than E2B, runs slower and needs a phone with 12 GB of memory or more.
@@ -26,7 +28,7 @@ Each version lists what was added, changed, fixed and removed.
 - Sessions close when their app stops.
 - Token counts come from the engine, not an estimate.
 - The phone pauses new requests when it is too hot.
-- LiteRT-LM 0.19.1 (was 0.16.1).
+- LiteRT-LM 0.21.0 (was 0.16.1). The build uses R8 9.5, because LiteRT-LM 0.20 and later ship Java 25 class files.
 - Messages such as "Gemma 4 E4B is active" show above the navigation bar, not behind it.
 
 ### Security
@@ -36,6 +38,11 @@ Each version lists what was added, changed, fixed and removed.
 
 - Nimbus AI is its own public repository under Apache-2.0, separate from Nimbus Finance.
 - Release APKs are GitHub Release files, not tracked files.
+
+### Fixed
+
+- A request from an app could stop with no answer and no error until you opened Nimbus AI. Some Android builds (HyperOS, for one) freeze an app that only has a bound service. While an app's request runs, and for one minute after, Nimbus AI now runs a foreground service with an "Answering for an app" notification.
+- LiteRT-LM 0.19.1 is older than the 0.20.0 that the Gemma 4 E4B file needs. The runtime now uses 0.21.0.
 
 ## 1.0.0
 

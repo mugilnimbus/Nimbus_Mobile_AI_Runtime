@@ -19,6 +19,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
@@ -193,7 +194,9 @@ class RuntimeEngine(private val context: Context) : Closeable {
                 enteredModel = true
                 var lastMetricsAt = 0L
                 withContext(Dispatchers.Default) {
-                    conversation.sendMessageAsync(Contents.of(parts)).collect { response ->
+                    // With a reply schema, LiteRT-LM decodes only replies that match it.
+                    val format = record.config.settings.responseSchema?.let { ResponseFormat.json(it) }
+                    conversation.sendMessageAsync(Contents.of(parts), responseFormat = format).collect { response ->
                         val chunk = response.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
                         if (chunk.isNotEmpty()) {
                             streamedText.append(chunk)

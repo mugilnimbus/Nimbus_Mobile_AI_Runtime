@@ -11,6 +11,11 @@ object InferenceProtocol {
     const val FIELD_CAPABILITIES = "capabilities"
     const val FIELD_ENABLE_MTP = "enableMtp"
     const val FIELD_ENABLE_RESPONSE_FORMAT = "enableResponseFormat"
+    /** Optional per session: let a compatible model think before it answers, within [FIELD_THINKING_TOKENS]. */
+    const val FIELD_ENABLE_THINKING = "enableThinking"
+    const val FIELD_THINKING_TOKENS = "thinkingTokens"
+    /** Optional per session: a JSON schema, as text, that every reply must match. The model can only write replies of that shape. */
+    const val FIELD_RESPONSE_SCHEMA = "responseSchema"
     const val FIELD_SYSTEM_PROMPT = "systemPrompt"
     const val FIELD_ROLE = "role"
     const val FIELD_CONTENT = "content"
