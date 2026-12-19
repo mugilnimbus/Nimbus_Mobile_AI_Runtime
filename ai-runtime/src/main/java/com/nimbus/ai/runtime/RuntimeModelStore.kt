@@ -23,8 +23,8 @@ class RuntimeModelStore(private val context: Context) {
         migrateLegacyPrivateModel()
         val decoded = decodeIndex()
         val repaired = decoded.map { installed ->
-            publicModels.firstOrNull { installed.fileName == "${it.id}.litertlm" }
-                ?.let { catalog -> installed.copy(id = catalog.id) }
+            publicModels.firstOrNull { installed.fileName == "${it.id}${it.fileExtension}" }
+                ?.let { catalog -> installed.copy(id = catalog.id, accelerates = catalog.accelerates) }
                 ?: installed
         }.distinctBy { it.id }
         if (repaired != decoded) writeIndex(repaired)
@@ -32,11 +32,24 @@ class RuntimeModelStore(private val context: Context) {
     }
     fun active(): InstalledModel? = preferences.getString("active_id", null)?.let { id -> installed().firstOrNull { it.id == id } }
     fun fileFor(model: InstalledModel) = File(directory, model.fileName)
+
+    /** The installed NPU pack that runs [model]'s text turns, or null. */
+    fun npuPackFor(model: InstalledModel): InstalledModel? = installed().firstOrNull { it.accelerates == model.id }
+
+    /** Fetches [pack]'s missing companion file. Network work: call off the main thread. */
+    fun repairCompanion(pack: InstalledModel): Result<Unit> = runCatching {
+        publicModels.firstOrNull { it.id == pack.id }?.companion?.let { fetchCompanion(it) }
+    }
+
+    /** The second file of a catalog model, such as an NPU pack's MTP draft model. */
+    fun companionFor(model: InstalledModel): File? =
+        publicModels.firstOrNull { it.id == model.id }?.companion?.let { File(directory, it.fileName) }
     val usableBytes: Long get() = directory.usableSpace
 
     fun activate(id: String): InstalledModel {
         val model = installed().firstOrNull { it.id == id } ?: error("That model is no longer installed")
         require(!model.isEmbedding) { "${model.name} makes embeddings for apps; it cannot be the chat model" }
+        require(!model.isNpuPack) { "${model.name} speeds up another model on the NPU; it cannot be the chat model" }
         preferences.edit().putString("active_id", id).apply()
         return model
     }
@@ -110,12 +123,14 @@ class RuntimeModelStore(private val context: Context) {
                 }
                 require(sha.equals(expected, true)) { "Model fingerprint verification failed" }
             }
-            val finalFile = File(directory, "${catalog.id}.litertlm").also(File::delete)
+            val finalFile = File(directory, "${catalog.id}${catalog.fileExtension}").also(File::delete)
             require(temp.renameTo(finalFile)) { "The downloaded model could not be installed" }
             val model = InstalledModel(catalog.id, catalog.title, finalFile.name, finalFile.length(), sha,
-                catalog.capabilities, catalog.contextWindow, catalog.license, catalog.source)
+                catalog.capabilities, catalog.contextWindow, catalog.license, catalog.source, catalog.accelerates)
             clearPending(); saveModel(model)
-            if (model.isEmbedding) model else activate(model.id)
+            // The draft model only speeds up writing; the pack works without it, and the NPU engine fetches it again later.
+            catalog.companion?.let { runCatching { fetchCompanion(it) } }
+            if (model.isEmbedding || model.isNpuPack) model else activate(model.id)
         }.onFailure { failure ->
             // A completed but invalid file must not be hashed again every second or
             // offered as an installable model. Android may preallocate the final file
@@ -140,11 +155,12 @@ class RuntimeModelStore(private val context: Context) {
 
     fun delete(id: String): Boolean {
         val model = installed().firstOrNull { it.id == id } ?: return false
+        companionFor(model)?.delete()
         val deleted = !fileFor(model).exists() || fileFor(model).delete()
         if (deleted) {
             val remaining = installed().filterNot { it.id == id }
             writeIndex(remaining)
-            if (preferences.getString("active_id", null) == id) preferences.edit().putString("active_id", remaining.firstOrNull { !it.isEmbedding }?.id).apply()
+            if (preferences.getString("active_id", null) == id) preferences.edit().putString("active_id", remaining.firstOrNull { !it.isEmbedding && !it.isNpuPack }?.id).apply()
         }
         return deleted
     }
@@ -192,7 +208,8 @@ class RuntimeModelStore(private val context: Context) {
             val caps = item.getJSONArray("capabilities")
             InstalledModel(item.getString("id"), item.getString("name"), item.getString("file"), item.getLong("bytes"),
                 item.optString("sha"), (0 until caps.length()).mapNotNull { runCatching { ModelCapability.valueOf(caps.getString(it)) }.getOrNull() }.toSet(),
-                item.optInt("context", 4096), item.optString("license", "Unknown"), item.optString("source", "Unknown"))
+                item.optInt("context", 4096), item.optString("license", "Unknown"), item.optString("source", "Unknown"),
+                item.optString("accelerates").takeIf { it.isNotBlank() })
         }
     }.getOrDefault(emptyList())
 
@@ -200,9 +217,41 @@ class RuntimeModelStore(private val context: Context) {
         val array = JSONArray()
         models.forEach { model -> array.put(JSONObject().put("id", model.id).put("name", model.name).put("file", model.fileName)
             .put("bytes", model.bytes).put("sha", model.sha256).put("context", model.contextWindow)
-            .put("license", model.license).put("source", model.source)
+            .put("license", model.license).put("source", model.source).put("accelerates", model.accelerates ?: "")
             .put("capabilities", JSONArray(model.capabilities.map(ModelCapability::name)))) }
         preferences.edit().putString("index", array.toString()).apply()
+    }
+
+    /** Downloads a small second file over HTTPS and checks its fingerprint. Kept if already valid. */
+    @Synchronized private fun fetchCompanion(companion: CatalogCompanion) {
+        val target = File(directory, companion.fileName)
+        if (target.isFile && target.length() == companion.bytes && sha256(target).equals(companion.sha256, true)) return
+        val temp = File(directory, "${companion.fileName}.downloading").also(File::delete)
+        val connection = java.net.URL(companion.url).openConnection() as javax.net.ssl.HttpsURLConnection
+        try {
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 60_000
+            require(connection.responseCode == 200) { "The NPU draft model could not be downloaded (HTTP ${connection.responseCode})" }
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            connection.inputStream.use { input ->
+                temp.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(1024 * 1024)
+                    while (true) {
+                        val read = input.read(buffer); if (read < 0) break
+                        total += read
+                        require(total <= companion.bytes) { "The NPU draft model is larger than expected" }
+                        digest.update(buffer, 0, read); output.write(buffer, 0, read)
+                    }
+                }
+            }
+            require(digest.digest().toHex().equals(companion.sha256, true)) { "NPU draft model fingerprint verification failed" }
+            target.delete()
+            require(temp.renameTo(target)) { "The NPU draft model could not be installed" }
+        } finally {
+            connection.disconnect()
+            temp.delete()
+        }
     }
 
     private fun clearPending() = preferences.edit().remove("download_id").remove("download_model").apply()

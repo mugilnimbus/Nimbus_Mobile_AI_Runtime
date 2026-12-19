@@ -111,6 +111,7 @@ class BenchActivity : Activity() {
                 show("${plan.label}: $name ${index + 1}/${plan.warmup + plan.runs}")
                 val sample = when (name) {
                     "finance", "cold" -> single(service, plan, setOf("TEXT"), BenchInputs.financeToolTurn(), 128, null)
+                    "schema" -> single(service, plan, setOf("TEXT"), BenchInputs.financeToolTurn(), 160, null, BenchInputs.REPLY_SCHEMA)
                     "chat" -> single(service, plan, setOf("TEXT"), BenchInputs.CHAT_PROMPT, 400, null)
                     "followup" -> followUp(service, plan)
                     "image" -> single(service, plan, setOf("TEXT", "VISION"), BenchInputs.IMAGE_PROMPT, 128, Attachment(image, "VISION", "image/png"))
@@ -127,7 +128,7 @@ class BenchActivity : Activity() {
     private data class Plan(val label: String, val workloads: List<String>, val runs: Int, val warmup: Int, val mtp: Boolean?, val context: Int)
     private data class Attachment(val file: File, val capability: String, val mime: String)
 
-    private fun openSession(service: IInferenceService, plan: Plan, capabilities: Set<String>, maxOutput: Int): String {
+    private fun openSession(service: IInferenceService, plan: Plan, capabilities: Set<String>, maxOutput: Int, schema: String? = null): String {
         val id = UUID.randomUUID().toString()
         val config = JSONObject()
             .put(InferenceProtocol.FIELD_PROTOCOL_VERSION, InferenceProtocol.VERSION)
@@ -140,13 +141,14 @@ class BenchActivity : Activity() {
             .put(InferenceProtocol.FIELD_TEMPERATURE, 0.0)
             .put(InferenceProtocol.FIELD_SEED, 7)
         plan.mtp?.let { config.put(InferenceProtocol.FIELD_ENABLE_MTP, it) }
+        schema?.let { config.put(InferenceProtocol.FIELD_RESPONSE_SCHEMA, it) }
         val reply = JSONObject(service.openSession(config.toString()))
         if (reply.has(InferenceProtocol.FIELD_ERROR_CODE)) error("openSession: $reply")
         return id
     }
 
-    private fun single(service: IInferenceService, plan: Plan, capabilities: Set<String>, prompt: String, maxOutput: Int, attachment: Attachment?): JSONObject {
-        val session = openSession(service, plan, capabilities, maxOutput)
+    private fun single(service: IInferenceService, plan: Plan, capabilities: Set<String>, prompt: String, maxOutput: Int, attachment: Attachment?, schema: String? = null): JSONObject {
+        val session = openSession(service, plan, capabilities, maxOutput, schema)
         try {
             return measure(service, session, prompt, attachment)
         } finally {

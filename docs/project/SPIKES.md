@@ -4,21 +4,26 @@ Short experiments that decide whether a design choice works, before it is built.
 
 ## NPU backend on Snapdragon 8 Elite (SM8750)
 
-Status: **Run, blocked.** Not possible with published files.
+Status: **Built.** Gemma 4 E2B text runs on the Hexagon NPU through Qualcomm GenieX 0.13.0 (llama.cpp with Hexagon kernels). The spike apps are in `.spikes/npu-qualcomm/` and `.spikes/genie/`.
 
-| Question | Finding |
+| Route | Result on SM8750 |
 |---|---|
-| Does LiteRT-LM 0.16.1 have an NPU backend? | Yes: `Backend.NPU(nativeLibraryDir)` |
-| Is there a prebuilt Gemma 4 E2B file for SM8750? | No. The repo has NPU files for Tensor G5 and G6, Qualcomm QCS8275, Intel LNL and PTL, and `gemma-4-E2B-it_NPU_Uncompiled.litertlm` |
-| Can the uncompiled file run on SM8750? | Only with on-device compilation through the Qualcomm QAIRT SDK (2.42), a separate Qualcomm download under its license |
-| Does the Android library include the Qualcomm dispatch library? | No. The AAR holds only `liblitertlm_jni.so`; the guide builds the dispatch library from source with Bazel and the NDK, and documents only a command-line binary |
-| Known problems | An open issue reports a QNN version mismatch on an SM8750 phone |
+| LiteRT-LM NPU, Gemma 3 1B file compiled for SM8750 | Works: first token 162 ms, prefill 4,300 tok/s, decode 51 tok/s |
+| LiteRT-LM NPU, Gemma 4 E2B uncompiled file | Falls back to the CPU: the Android API cannot point LiteRT at a compiler library |
+| GenieX llama.cpp NPU, Gemma 4 E2B Q4_0 GGUF | Works: 533-token prompt, first token 94 ms, prefill 5,661 tok/s, decode 30 tok/s |
+| Same, with the MTP draft model | Decode 46 tok/s (draft length 3); length 2 gives 46, length 4 gives 38 |
+| GenieX GPU (OpenCL) | First token 532 ms, decode 25 tok/s: slower than LiteRT-LM on the GPU |
+| GenieX hybrid | Crashes in the OpenCL backend |
+| GenieX QAIRT, Qwen3 1.7B and 4B | Works, slower decode than Gemma 4 E2B on llama.cpp |
 
-**Decision:** stay on GPU. **Reason:** GPU gives a 715 ms first token; the NPU path needs a from-source native build with an unproven gain. Revisit when a prebuilt SM8750 file and an Android dispatch package are published.
+| Finding | Effect on the design |
+|---|---|
+| GenieX keeps its KV cache between calls | The runtime sends the whole chat each turn; a follow-up reads only the new tokens (21 of 1,734 in the spike, first token 46 ms) |
+| llama.cpp takes a GBNF grammar | `JsonSchemaGrammar` turns a reply schema into GBNF, so schema-bound apps can use the NPU |
+| GenieX runs text only for Gemma 4 | Images and audio stay on LiteRT-LM |
+| The QNN and Hexagon libraries add 56 MB to the APK | APK 97 MB → 153 MB; native libraries stay extracted so the DSP can load them |
 
-**Side finding:** the repo also has `gemma-4-E2B-it-gpu.litertlm` (2.34 GB), a GPU-specific build. Benchmark it against the current file.
-
-Sources: [model files](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/tree/main), [QNN version issue](https://github.com/google-ai-edge/LiteRT-LM/issues/2226), [LiteRT-LM NPU guide](https://developers.google.com/edge/litert/next/litert_lm_npu)
+Sources: [GenieX on Maven Central](https://central.sonatype.com/artifact/com.qualcomm.qti/geniex-android), [Gemma 4 E2B GGUF](https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF)
 
 ## On-device embeddings for personal RAG
 

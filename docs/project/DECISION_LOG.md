@@ -1,5 +1,20 @@
 # Nimbus AI — decision log
 
+## Unreleased — NPU backend through Qualcomm GenieX
+
+**Decision:** text turns of Gemma 4 E2B run on the Snapdragon NPU through GenieX 0.13.0 when the "Gemma 4 E2B · NPU pack" is installed. LiteRT-LM stays the engine for images, audio, other models and phones without the pack.
+
+| Choice | Reason |
+|---|---|
+| GenieX (llama.cpp Hexagon), not LiteRT-LM NPU | LiteRT-LM cannot compile Gemma 4 for SM8750 on the phone; GenieX runs a published GGUF file |
+| An optional pack, not a new chat model | One chat model keeps images and audio; the pack only speeds up its text |
+| AUTO routes, the user does not pick the NPU | A request with media, a schema the grammar cannot express, or thinking on stays on LiteRT-LM without a setting |
+| One engine loaded at a time | Both models together would need about 5 GB of memory |
+| A crash guard for the NPU, like the GPU's | A native crash ends the process; after one, AUTO stops using the NPU until the user tries again |
+| minSdk 26 → 27 | GenieX needs Android 8.1 |
+
+**Rejected:** writing a C++ engine (months of work for what GenieX already ships); GenieX on the GPU (slower than LiteRT-LM); hybrid mode (crashes).
+
 ## 1.0.0 — Two public repositories
 
 **Decision:** Nimbus is two public repositories under the Apache-2.0 license.

@@ -88,3 +88,7 @@ Nimbus AI source and the Binder contract live in this repository. Clone [Venusta
 ```
 
 Each script runs its own unit tests, Android lint, and debug assembly. Nimbus AI publishes `com.nimbus.mobile:nimbus-ai-contract:1.0.0` into the `.packages` folder beside both repositories before Finance resolves it. Normal builds omit `-NoVersionBump` and advance that application's version automatically. Each script stages versioned APKs and checksums in its repository's ignored `var/dist/` folder, ready to attach to a GitHub Release.
+
+## NPU backend
+
+With the "Gemma 4 E2B · NPU pack" installed, Auto runs Gemma 4 E2B text turns on the Snapdragon Hexagon NPU through Qualcomm GenieX 0.13.0 (llama.cpp with Hexagon kernels and the model's MTP draft). A turn stays on LiteRT-LM when it carries an image or audio, when thinking is on, when its reply schema uses a keyword the grammar converter does not support, or after the NPU has crashed the runtime once. Only one engine is loaded at a time. Each NPU turn sends the whole session history; GenieX keeps its KV cache, so a follow-up reads only the new tokens. A reply schema becomes a GBNF grammar (`JsonSchemaGrammar`).

@@ -52,7 +52,9 @@ class RuntimeEngine(private val context: Context) : Closeable {
         val history: ArrayDeque<RuntimeHistoryMessage> = ArrayDeque(),
         val completedRequestIds: ArrayDeque<String> = ArrayDeque(),
         /** Set when a user message fits only after the retained history is compacted. */
-        var compactBeforeNextRequest: Boolean = false
+        var compactBeforeNextRequest: Boolean = false,
+        /** True while this session's request runs on the NPU engine. */
+        var onNpu: Boolean = false
     )
 
     private val engineMutex = Mutex()
@@ -64,6 +66,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
     private var loadedIdentity: String? = null
     private var loadedProfile: EngineProfile? = null
     private var loadedModelId: String? = null
+    private val npu = NpuTextEngine(context)
 
     private fun SessionRecord.profile() = EngineProfile(
         capabilities = config.capabilities,
@@ -159,6 +162,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
                         loaded = loadedProfile?.takeIf { loadedModelId == model.id }
                     )
                 }
+                runOnNpu(record, model, store, message, profile, started, streamedText, onDelta) { enteredModel = true }
+                    ?.let { return@withLock it }
                 val active = withContext(Dispatchers.Default) {
                     ensureEngine(store.fileFor(model), model, profile, record.config.settings)
                 }
@@ -269,7 +274,131 @@ class RuntimeEngine(private val context: Context) : Closeable {
     }
 
     fun cancelSessionRequest(key: RuntimeSessionKey, requestId: String): Boolean = synchronized(sessionLock) {
-        sessions[key]?.takeIf { it.activeRequestId == requestId }?.conversation?.cancelProcess() != null
+        val record = sessions[key]?.takeIf { it.activeRequestId == requestId } ?: return@synchronized false
+        if (record.onNpu) { npu.stop(); return@synchronized true }
+        record.conversation?.cancelProcess() != null
+    }
+
+    /**
+     * Runs one text request on the NPU engine, or returns null so the LiteRT-LM engine runs it.
+     * Call only while holding [engineMutex]. A failure before the first word also returns null.
+     */
+    private suspend fun runOnNpu(
+        record: SessionRecord,
+        model: InstalledModel,
+        store: RuntimeModelStore,
+        message: RuntimeSessionMessage,
+        profile: EngineProfile,
+        started: Long,
+        streamedText: BoundedStreamingText,
+        onDelta: (String) -> Unit,
+        onEnteredModel: () -> Unit
+    ): RuntimeGenerationResult? {
+        val settings = record.config.settings
+        val pack = store.npuPackFor(model)
+        val grammar = settings.responseSchema?.let(JsonSchemaGrammar::toGbnf)
+        val guard = NpuCrashGuard(context)
+        val chosen = runsOnNpu(
+            choice = settings.backend,
+            packInstalled = pack != null,
+            npuCrashed = guard.consumeCrashMark(),
+            hasMedia = message.attachments.any { it.capability == ModelCapability.VISION || it.capability == ModelCapability.AUDIO },
+            schemaExpressible = (settings.responseSchema == null || grammar != null) && !settings.thinkingEnabled
+        )
+        if (!chosen || pack == null) {
+            if (npu.loaded) { npu.close(); _metrics.value = _metrics.value.logged("NPU engine released for a GPU request") }
+            if (settings.backend == RuntimeBackend.NPU) _metrics.value = _metrics.value.logged("This request needs the GPU engine")
+            return null
+        }
+        // One engine at a time keeps memory low: the NPU model and the LiteRT-LM model never load together.
+        if (engine != null) {
+            synchronized(sessionLock) { sessions.values.forEach { runCatching { it.conversation?.close() }; it.conversation = null } }
+            closeLiteRtOnly()
+        }
+        val draft = store.companionFor(pack)
+        if (draft != null && !draft.isFile) lifecycleScope.launch(Dispatchers.IO) { store.repairCompanion(pack) }
+        guard.markAttempt()
+        val loadStarted = System.currentTimeMillis()
+        val loadedNow = runCatching { withContext(Dispatchers.IO) { npu.ensure(store.fileFor(pack), draft, profile.contextTokens) } }
+            .getOrElse { failure ->
+                guard.clearAttempt()
+                npu.close()
+                _metrics.value = _metrics.value.logged("NPU load failed; ${failure.message ?: "unsupported"}. Using the GPU engine")
+                return null
+            }
+        if (loadedNow) {
+            _metrics.value = _metrics.value.copy(loadMilliseconds = System.currentTimeMillis() - loadStarted)
+                .logged("${model.name} loaded on NPU${if (draft?.isFile == true) " with MTP" else ""}")
+        }
+        _metrics.value = _metrics.value.copy(backend = "NPU", activeModel = model.name, phase = RuntimePhase.READY)
+        if (record.compactBeforeNextRequest) {
+            record.compactBeforeNextRequest = false
+            val retained = compactedRuntimeHistory(record.history.toList(), settings.retainedHistoryMessages)
+            record.history.clear()
+            retained.forEach(record.history::addLast)
+            record.estimatedContextTokens = estimatedTokenCount(record.config.systemPrompt.length + retained.sumOf { it.content.length })
+            _metrics.value = _metrics.value.logged("Retained session context compacted without changing its session ID")
+        }
+        val attachedText = message.attachments.filter { it.capability == ModelCapability.TEXT }
+            .joinToString("") { File(it.path).readText().take(settings.maxTextAttachmentCharacters) + "\n\n" }
+        update(RuntimePhase.GENERATING, "Generating response", model.name)
+        onEnteredModel()
+        synchronized(sessionLock) { record.onNpu = true }
+        var lastMetricsAt = 0L
+        val stats = try {
+            withContext(Dispatchers.IO) {
+                npu.generate(record.config.systemPrompt, record.history.toList(), attachedText + message.modelContent(), settings, grammar) { chunk ->
+                    streamedText.append(chunk)
+                    onDelta(chunk)
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastMetricsAt >= METRICS_UPDATE_INTERVAL_MS) {
+                        updateProgress(streamedText.value().length, started)
+                        lastMetricsAt = now
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            npu.stop()
+            throw cancelled
+        } catch (failure: Throwable) {
+            if (streamedText.value().isNotEmpty()) throw failure
+            guard.clearAttempt()
+            npu.close()
+            _metrics.value = _metrics.value.logged("NPU answer failed; ${failure.message ?: "error"}. Using the GPU engine")
+            return null
+        } finally {
+            synchronized(sessionLock) { record.onNpu = false }
+        }
+        guard.clearAttempt()
+        val result = streamedText.value().trim()
+        if (result.isBlank()) throw RuntimeSessionException("EMPTY_RESPONSE", "The model returned an empty response")
+        completeRequest(record, message, result, null)
+        synchronized(sessionLock) { record.estimatedContextTokens = stats.promptTokens + stats.reusedPromptTokens + stats.outputTokens }
+        scheduleIdleUnload(settings.idleUnloadMinutes)
+        val elapsed = System.currentTimeMillis() - started
+        _metrics.value = _metrics.value.copy(
+            phase = RuntimePhase.READY,
+            currentTask = "Ready",
+            backend = "NPU",
+            generationMilliseconds = elapsed,
+            promptTokens = stats.promptTokens + stats.reusedPromptTokens,
+            outputTokens = stats.outputTokens,
+            prefillTokensPerSecond = stats.prefillTokensPerSecond,
+            decodeTokensPerSecond = stats.decodeTokensPerSecond,
+            completedRequests = _metrics.value.completedRequests + 1,
+            lastError = null
+        ).logged("Response completed for ${record.config.clientName} on NPU (${stats.reusedPromptTokens} of ${stats.promptTokens + stats.reusedPromptTokens} prompt tokens reused)")
+        return RuntimeGenerationResult(
+            text = result,
+            backend = "NPU",
+            modelId = model.id,
+            modelName = model.name,
+            promptTokens = stats.promptTokens + stats.reusedPromptTokens,
+            outputTokens = stats.outputTokens,
+            estimatedContextTokens = record.estimatedContextTokens,
+            contextLimit = record.config.contextLimit,
+            generationMilliseconds = elapsed
+        )
     }
 
     suspend fun closeSession(key: RuntimeSessionKey): RuntimeSessionStatus {
@@ -315,7 +444,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
     suspend fun releaseEngineIfIdle(reason: String): Boolean {
         if (requestsInEngineOrQueue.get() > 0 || !engineMutex.tryLock()) return false
         try {
-            if (engine == null || requestsInEngineOrQueue.get() > 0) return false
+            if ((engine == null && !npu.loaded) || requestsInEngineOrQueue.get() > 0) return false
             closeEvicted()
             synchronized(sessionLock) {
                 sessions.values.forEach { record -> runCatching { record.conversation?.close() }; record.conversation = null }
@@ -493,7 +622,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
             }
             _metrics.value = _metrics.value.logged("Engine profile widened; open sessions keep their history")
         }
-        closeEngineOnly()
+        closeLiteRtOnly()
         ExperimentalFlags.enableSpeculativeDecoding = profile.mtp && model.id.startsWith("gemma-4")
         // Exact per-turn prefill and decode token counts; replaces the characters / 4 estimate.
         ExperimentalFlags.enableBenchmark = true
@@ -501,18 +630,18 @@ class RuntimeEngine(private val context: Context) : Closeable {
         val loadStarted = System.currentTimeMillis()
         val gpu = GpuCrashGuard(context)
         val order = runtimeBackendOrder(settings.backend, enabled)
-            .let { if (settings.backend == RuntimeBackend.AUTO) gpuAllowedOrder(it, gpu.consumeCrashMark()) else it }
+            .let { if (settings.backend.picksLiteRtBackend) gpuAllowedOrder(it, gpu.consumeCrashMark()) else it }
         val attempts = order.map { choice ->
             when (choice) {
                 RuntimeBackend.GPU -> "GPU" to Backend.GPU()
                 RuntimeBackend.CPU -> "CPU" to Backend.CPU()
-                RuntimeBackend.AUTO -> error("AUTO must be resolved before engine initialisation")
+                RuntimeBackend.AUTO, RuntimeBackend.NPU -> error("AUTO and NPU must be resolved before engine initialisation")
             }
         }
         var lastError: Throwable? = null
         for ((name, backend) in attempts) {
             // A GPU driver abort kills the process before Kotlin can catch it; the mark survives it.
-            if (name == "GPU" && settings.backend == RuntimeBackend.AUTO) gpu.markAttempt()
+            if (name == "GPU" && settings.backend.picksLiteRtBackend) gpu.markAttempt()
             val created = runCatching {
                 Engine(
                     EngineConfig(
@@ -578,7 +707,13 @@ class RuntimeEngine(private val context: Context) : Closeable {
         return copy(log = (listOf("$stamp  $message") + log).take(30))
     }
 
+    /** Closes both engines. */
     private fun closeEngineOnly() {
+        npu.close()
+        closeLiteRtOnly()
+    }
+
+    private fun closeLiteRtOnly() {
         engine?.close()
         engine = null
         loadedIdentity = null
@@ -601,8 +736,11 @@ class RuntimeEngine(private val context: Context) : Closeable {
     }
 }
 
+/** AUTO and NPU let the runtime choose the LiteRT-LM backend, and skip a GPU known to crash. */
+private val RuntimeBackend.picksLiteRtBackend get() = this == RuntimeBackend.AUTO || this == RuntimeBackend.NPU
+
 private fun resolvedComponentBackend(choice: RuntimeBackend, automatic: Backend): Backend = when (choice) {
-    RuntimeBackend.AUTO -> automatic
+    RuntimeBackend.AUTO, RuntimeBackend.NPU -> automatic
     RuntimeBackend.GPU -> Backend.GPU()
     RuntimeBackend.CPU -> Backend.CPU()
 }
@@ -615,38 +753,41 @@ internal fun compactedRuntimeHistory(history: List<RuntimeHistoryMessage>, keepM
 
 /** Estimated context after compaction keeps only the newest retained messages. */
 /**
- * Remembers a GPU attempt across process death. If the runtime starts and finds an
- * attempt that never finished, the GPU crashed the process and AUTO stays on CPU.
+ * Remembers a GPU or NPU attempt across process death. If the runtime starts and finds an
+ * attempt that never finished, that backend crashed the process and AUTO stops using it.
  */
-internal class GpuCrashGuard(context: Context) {
-    private val prefs = context.getSharedPreferences("runtime_gpu_guard", Context.MODE_PRIVATE)
+internal open class BackendCrashGuard(context: Context, private val kind: String) {
+    private val prefs = context.getSharedPreferences("runtime_${kind}_guard", Context.MODE_PRIVATE)
+    private val pending = "${kind}_attempt_pending"
+    private val unsafe = "${kind}_crashed_this_phone"
 
-    /** True when GPU is known to crash this phone. A pending mark from a crashed run becomes permanent here. */
+    /** True when this backend is known to crash this phone. A pending mark from a crashed run becomes permanent here. */
     fun consumeCrashMark(): Boolean {
-        if (prefs.getBoolean(PENDING, false) && !attemptStartedInThisProcess) prefs.edit().putBoolean(UNSAFE, true).putBoolean(PENDING, false).commit()
-        return prefs.getBoolean(UNSAFE, false)
+        if (prefs.getBoolean(pending, false) && kind !in attemptsInThisProcess) prefs.edit().putBoolean(unsafe, true).putBoolean(pending, false).commit()
+        return prefs.getBoolean(unsafe, false)
     }
 
     fun markAttempt() {
-        attemptStartedInThisProcess = true
-        prefs.edit().putBoolean(PENDING, true).commit()
+        attemptsInThisProcess += kind
+        prefs.edit().putBoolean(pending, true).commit()
     }
 
     fun clearAttempt() {
-        if (prefs.getBoolean(PENDING, false)) prefs.edit().putBoolean(PENDING, false).commit()
+        if (prefs.getBoolean(pending, false)) prefs.edit().putBoolean(pending, false).commit()
     }
 
-    /** Lets the user try GPU again from Settings after a driver update. */
+    /** Lets the user try the backend again from Settings after a driver update. */
     fun reset() = prefs.edit().clear().commit()
 
-    fun knownUnsafe() = prefs.getBoolean(UNSAFE, false)
+    fun knownUnsafe() = prefs.getBoolean(unsafe, false)
 
     private companion object {
-        const val PENDING = "gpu_attempt_pending"
-        const val UNSAFE = "gpu_crashed_this_phone"
-        @Volatile var attemptStartedInThisProcess = false
+        val attemptsInThisProcess: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
     }
 }
+
+internal class GpuCrashGuard(context: Context) : BackendCrashGuard(context, "gpu")
+internal class NpuCrashGuard(context: Context) : BackendCrashGuard(context, "npu")
 
 /** A request refusal for the phone's thermal state, or null when it may run. */
 internal fun thermalRefusal(status: Int): RuntimeSessionException? =

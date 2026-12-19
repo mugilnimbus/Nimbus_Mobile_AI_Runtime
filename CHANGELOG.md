@@ -6,6 +6,9 @@ Each version lists what was added, changed, fixed and removed.
 
 ### Added
 
+- NPU backend: with the "Gemma 4 E2B · NPU pack" installed (2.9 GB), Auto runs text turns on the Snapdragon NPU through Qualcomm GenieX. On a Snapdragon 8 Elite the Finance prompt's first token falls from 0.7 s to 55 ms. Images and audio stay on the GPU.
+- Reply schemas also work on the NPU: the runtime turns the JSON schema into a llama.cpp grammar.
+- A `schema` benchmark workload that sends a reply schema.
 - Local endpoint: an OpenAI-compatible API at `http://127.0.0.1:8765/v1` and on the local socket `nimbus-runtime`. Apps get a token only after you allow them.
 - Chat completions with streaming, image and audio parts, and sessions that keep their context on the phone.
 - Home screen: status, speed, open apps and phone temperature at a glance.
@@ -21,6 +24,7 @@ Each version lists what was added, changed, fixed and removed.
 
 ### Changed
 
+- Minimum Android version is 8.1 (API 27), for GenieX. The APK grows from 97 MB to 153 MB with the NPU libraries.
 - The app is named Nimbus AI. Its Android ID `com.nimbus.ai.runtime`, the contract package and the Binder permission do not change, so it updates in place and keeps its models.
 - Its first client, Nimbus Finance, is now Venusta, in the [mugilnimbus/Venusta](https://github.com/mugilnimbus/Venusta) repository.
 - Auto uses the GPU first. If the GPU crashes the runtime once, Auto uses the CPU on that phone until you try the GPU again. First token for the Finance prompt fell from 5.3 s to 0.7 s.

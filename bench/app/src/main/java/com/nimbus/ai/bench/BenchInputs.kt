@@ -89,4 +89,14 @@ object BenchInputs {
         }
         return File(directory, "tones.wav").also { file -> file.outputStream().use { it.write(header.array()); it.write(data.array()) } }
     }
+
+    /** A reply schema shaped like a finance app's: a tool call, a final answer or a question back. */
+    val REPLY_SCHEMA: String = run {
+        fun reply(type: String, properties: String, required: String) =
+            """{"type":"object","properties":{"type":{"const":"$type"},$properties},"required":["type",$required],"additionalProperties":false}"""
+        """{"anyOf":[""" +
+            reply("tool_call", """"id":{"type":"string"},"name":{"enum":["add_expense","list_entries","spending_summary"]},"arguments":{"type":"object"}""", """"id","name","arguments"""") + "," +
+            reply("final", """"message":{"type":"string"}""", """"message"""") + "," +
+            reply("clarification", """"message":{"type":"string"}""", """"message"""") + "]}"
+    }
 }

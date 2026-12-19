@@ -20,7 +20,7 @@ class RuntimeModelContractTest {
         publicModels.forEach { model ->
             assertTrue(model.url.startsWith("https://"))
             assertTrue(model.license.isNotBlank())
-            assertTrue(model.url.contains(".litertlm"))
+            assertTrue(model.url.contains(model.fileExtension))
         }
     }
 
@@ -31,7 +31,7 @@ class RuntimeModelContractTest {
 
     @Test
     fun `curated catalog contains the two verified Gemma chat models`() {
-        assertEquals(setOf("gemma-4-e2b-it", "gemma-4-e4b-it"), publicModels.filter { ModelCapability.TEXT in it.capabilities }.map { it.id }.toSet())
+        assertEquals(setOf("gemma-4-e2b-it", "gemma-4-e4b-it"), publicModels.filter { ModelCapability.TEXT in it.capabilities && !it.isNpuPack }.map { it.id }.toSet())
         val e4b = publicModels.single { it.id == "gemma-4-e4b-it" }
         assertEquals(3_486_040_064L, e4b.expectedBytes)
         assertTrue(e4b.expectedBytes < RuntimeModelStore.MAX_MODEL_BYTES)

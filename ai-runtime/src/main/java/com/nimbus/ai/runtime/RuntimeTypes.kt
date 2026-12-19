@@ -7,7 +7,8 @@ import org.json.JSONObject
 
 /** EMBEDDING marks a model that turns text into vectors; it is never a chat model. */
 enum class ModelCapability { TEXT, VISION, AUDIO, EMBEDDING }
-enum class RuntimeBackend { AUTO, GPU, CPU }
+/** NPU runs text on the Snapdragon Hexagon NPU through GenieX; it needs the model's NPU pack. */
+enum class RuntimeBackend { AUTO, NPU, GPU, CPU }
 enum class RuntimePhase { IDLE, LOADING, READY, GENERATING, ERROR }
 
 data class InstalledModel(
@@ -19,8 +20,13 @@ data class InstalledModel(
     val capabilities: Set<ModelCapability>,
     val contextWindow: Int,
     val license: String,
-    val source: String
+    val source: String,
+    /** For an NPU pack: the chat model whose text turns it runs. Never a chat model itself. */
+    val accelerates: String? = null
 )
+
+/** A second file that a catalog model needs, fetched after the main file. */
+data class CatalogCompanion(val fileName: String, val url: String, val bytes: Long, val sha256: String)
 
 data class CatalogModel(
     val id: String,
@@ -33,7 +39,10 @@ data class CatalogModel(
     val url: String,
     val source: String,
     val sha256: String? = null,
-    val deviceNote: String
+    val deviceNote: String,
+    val accelerates: String? = null,
+    val companion: CatalogCompanion? = null,
+    val fileExtension: String = ".litertlm"
 )
 
 data class DownloadState(
@@ -254,6 +263,28 @@ val publicModels = listOf(
         deviceNote = "Needs a recent high-memory phone and about 3 GB free"
     ),
     CatalogModel(
+        id = "gemma-4-e2b-it-npu",
+        title = "Gemma 4 E2B · NPU pack",
+        description = "Runs Gemma 4 E2B text on the Snapdragon NPU: answers start about three times sooner. " +
+            "Images and audio still use the Gemma 4 E2B model on the GPU.",
+        expectedBytes = 2_841_481_184L + 59_235_872L,
+        license = "Apache-2.0",
+        capabilities = setOf(ModelCapability.TEXT),
+        contextWindow = 32_768,
+        url = "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/gemma-4-E2B-it-Q4_0.gguf?download=true",
+        source = "ggml-org/gemma-4-E2B-it-GGUF",
+        sha256 = "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
+        deviceNote = "Snapdragon 8 Gen 2 or newer; needs Gemma 4 E2B installed too",
+        accelerates = "gemma-4-e2b-it",
+        companion = CatalogCompanion(
+            fileName = "gemma-4-e2b-it-npu-mtp.gguf",
+            url = "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/mtp-gemma-4-E2B-it-Q4_0.gguf?download=true",
+            bytes = 59_235_872L,
+            sha256 = "718d3a44057924d5840c65a0aeedf7929366adeeda92a2006955ccabaf645ef4"
+        ),
+        fileExtension = ".gguf"
+    ),
+    CatalogModel(
         id = "gemma-4-e4b-it",
         title = "Gemma 4 E4B · Vision + audio",
         description = "Google's larger on-device multimodal model: better answers than E2B, slower and needs more memory.",
@@ -283,15 +314,28 @@ val publicModels = listOf(
 
 fun isCompatibleRuntimeModelName(name: String) = name.endsWith(".litertlm", ignoreCase = true)
 
+/** True for a catalog or installed NPU pack, which is never a chat model on its own. */
+val CatalogModel.isNpuPack get() = accelerates != null
+val InstalledModel.isNpuPack get() = accelerates != null
+
 /** Auto prefers GPU and falls back to CPU. A GPU driver abort cannot be caught in Kotlin,
  * so [GpuCrashGuard] switches AUTO to CPU on a phone where GPU crashed the runtime. */
 fun runtimeBackendOrder(backend: RuntimeBackend, capabilities: Set<ModelCapability>): List<RuntimeBackend> = when (backend) {
     RuntimeBackend.CPU -> listOf(RuntimeBackend.CPU)
     RuntimeBackend.GPU -> listOf(RuntimeBackend.GPU)
+    // NPU serves text through GenieX; the LiteRT-LM engine below serves what the NPU cannot.
+    RuntimeBackend.NPU -> listOf(RuntimeBackend.GPU, RuntimeBackend.CPU)
     // GPU first: on the reference phone it answers a 1,000-token prompt about 7x sooner and
     // uses about a quarter of the memory. CPU stays as the fallback when the GPU engine cannot start.
     RuntimeBackend.AUTO -> listOf(RuntimeBackend.GPU, RuntimeBackend.CPU)
 }
+
+/**
+ * Whether one request runs on the NPU engine. Images and audio, a reply schema the grammar
+ * converter cannot express, a missing NPU pack and a known NPU crash all keep it on LiteRT-LM.
+ */
+fun runsOnNpu(choice: RuntimeBackend, packInstalled: Boolean, npuCrashed: Boolean, hasMedia: Boolean, schemaExpressible: Boolean): Boolean =
+    (choice == RuntimeBackend.AUTO || choice == RuntimeBackend.NPU) && packInstalled && !npuCrashed && !hasMedia && schemaExpressible
 
 fun estimatedTokenCount(characters: Int): Int = ((characters.coerceAtLeast(0) + 3) / 4)
 

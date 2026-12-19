@@ -64,6 +64,7 @@ internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: 
     val device = remember(tick, metrics) { deviceReading(context) }
     val openSessions = remember(tick, metrics) { engine.openSessionCount() }
     val gpuGuard = remember(tick) { GpuCrashGuard(context) }
+    val npuGuard = remember(tick) { NpuCrashGuard(context) }
     var showDetails by rememberSaveable { mutableStateOf(false) }
     var showLog by rememberSaveable { mutableStateOf(false) }
 
@@ -93,6 +94,13 @@ internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: 
                 Text("GPU turned off after a crash", fontWeight = FontWeight.Bold, color = RuntimeRed)
                 Text("The GPU stopped the runtime once on this phone, so Auto now uses the slower CPU. After a system update you can try the GPU again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(onClick = { gpuGuard.reset(); tick++ }, modifier = Modifier.fillMaxWidth()) { Text("Try the GPU again") }
+            }
+        }
+        if (npuGuard.knownUnsafe()) item(key = "npu-guard") {
+            RuntimeCard {
+                Text("NPU turned off after a crash", fontWeight = FontWeight.Bold, color = RuntimeRed)
+                Text("The NPU stopped the runtime once on this phone, so text now runs on the GPU. After a system or app update you can try the NPU again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = { npuGuard.reset(); tick++ }, modifier = Modifier.fillMaxWidth()) { Text("Try the NPU again") }
             }
         }
         metrics.lastError?.let { error ->

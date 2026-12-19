@@ -138,7 +138,7 @@ def table(rows: list[dict]) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--label", required=True)
-    parser.add_argument("--workloads", default="finance,chat,followup,image,audio")
+    parser.add_argument("--workloads", default="finance,schema,chat,followup,image,audio")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--cold", type=int, default=0, help="Cold-start runs, each after the runtime is stopped")

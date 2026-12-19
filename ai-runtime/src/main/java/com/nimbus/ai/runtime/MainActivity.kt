@@ -353,6 +353,7 @@ private fun ModelCard(model: InstalledModel, active: Boolean, vm: RuntimeViewMod
             Text("${model.license} · ${model.source}\nSHA-256 ${model.sha256.take(16)}…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (model.isEmbedding) Text("Used by apps for search (/v1/embeddings)", Modifier.weight(1f).align(Alignment.CenterVertically), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                else if (model.isNpuPack) Text("Runs ${publicModels.firstOrNull { it.id == model.accelerates }?.title ?: "its model"} text on the NPU", Modifier.weight(1f).align(Alignment.CenterVertically), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                 else if (!active) Button(onClick = { vm.activate(model.id) }, modifier = Modifier.weight(1f)) { Text("Activate") }
                 OutlinedButton(onClick = { vm.delete(model.id) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Delete, null, Modifier.size(18.dp)); Text(" Remove") }
             }
@@ -399,7 +400,7 @@ private fun SettingsScreen(settings: RuntimeSettings, update: (RuntimeSettings) 
                 RuntimeBackend.entries.forEach { backend -> AssistChip(onClick = { update(settings.copy(backend = backend)) }, label = { Text(if (settings.backend == backend) "✓ ${backend.name}" else backend.name) }) }
             }
             Text(
-                "Auto uses the GPU and falls back to CPU. If the GPU ever crashes the runtime, Auto stays on CPU on this phone.",
+                "Auto runs text on the NPU when the model's NPU pack is installed, and uses the GPU for images, audio and anything the NPU cannot do, with the CPU as the last fallback. If the GPU or NPU ever crashes the runtime, Auto stops using it on this phone.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -446,7 +447,8 @@ private fun SettingsScreen(settings: RuntimeSettings, update: (RuntimeSettings) 
 @Composable
 private fun BackendChoices(selected: RuntimeBackend, change: (RuntimeBackend) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        RuntimeBackend.entries.forEach { backend ->
+        // Images and audio always run on LiteRT-LM, so the NPU is not a choice here.
+        RuntimeBackend.entries.filter { it != RuntimeBackend.NPU }.forEach { backend ->
             AssistChip(onClick = { change(backend) }, label = { Text(if (selected == backend) "✓ ${backend.name}" else backend.name) })
         }
     }

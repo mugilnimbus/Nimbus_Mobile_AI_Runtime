@@ -34,7 +34,7 @@ Nimbus AI runs inference only. It never executes a client's tools and has no acc
 
 ## Requirements
 
-- Android 8.0 or later.
+- Android 8.1 or later.
 - Enough free memory and storage for the chosen model.
 
 ## Local endpoint

@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "com.nimbus.ai.runtime"
-        minSdk = 26
+        minSdk = 27
         targetSdk = 35
         versionCode = 27
         versionName = "1.0.0"
@@ -23,6 +23,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    // The Hexagon NPU loads its *Skel.so libraries from a real folder, so native libraries stay extracted.
+    packaging.jniLibs.useLegacyPackaging = true
 }
 
 kotlin {
@@ -43,6 +45,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
+    // Qualcomm GenieX: llama.cpp with Hexagon NPU kernels, for Gemma 4 text on Snapdragon (.spikes/genie).
+    implementation("com.qualcomm.qti:geniex-android:0.13.0")
     // LiteRT-LM 0.16.1's published bytecode calls the SendChannel default-method
     // bridge emitted by coroutines 1.11.0. Its POM still declares 1.9.0, which
     // crashes at the end of every generation with NoSuchMethodError.
