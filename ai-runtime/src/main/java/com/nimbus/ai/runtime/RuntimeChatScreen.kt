@@ -68,6 +68,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.graphics.compositeOver
 
 @Composable
 internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationVisible: Boolean, onModels: () -> Unit) {
@@ -100,24 +105,24 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationV
             if (state.active == null) {
                 item(key = "no-model") {
                     RuntimeHeroCard {
-                        Text("Choose a model to start", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("Download a small text model or Gemma 4 for image and audio chat.", color = Color(0xFFE3D8FF))
-                        Button(onClick = onModels, modifier = Modifier.fillMaxWidth()) { Text("Open model library") }
+                        Text("Choose a model to start", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text("Download a small text model, or Gemma 4 for image and audio chat.", color = Aurora.colors.muted)
+                        GradientButton("Open the model library", onClick = onModels, modifier = Modifier.fillMaxWidth())
                     }
                 }
             } else if (state.messages.isEmpty() && !state.generating) {
                 item(key = "welcome") {
                     RuntimeHeroCard {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(Icons.Default.Psychology, null, tint = Color.White)
-                            Text("Private on-device chat", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            NimbusLogo(28.dp)
+                            Text("Private on-device chat", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         }
-                        Text("Prompts and attachments stay on this phone. Answers can still be inaccurate, so verify important information.", color = Color(0xFFE3D8FF))
+                        Text("Prompts and attachments stay on this phone. Answers can still be inaccurate, so verify important information.", color = Aurora.colors.muted)
                         Text(
                             if (state.active.capabilities == setOf(ModelCapability.TEXT)) "${state.active.name} is text-only. Choose a vision/audio model to attach media."
                             else "This model accepts ${state.active.capabilities.joinToString { it.name.lowercase() }} input.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFC4B5FD)
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -146,13 +151,11 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationV
 private fun UserBubble(message: ChatMessage) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Column(
-            Modifier.fillMaxWidth(.88f).clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp)).background(
-                Brush.linearGradient(listOf(Color(0xFF4C1D95), RuntimeDeepPurple))
-            ).padding(14.dp),
+            Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp)).background(auroraGradient()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (message.attachments.isNotEmpty()) Text(message.attachments.joinToString(" · ") { "${it.capability.name.lowercase()} ${it.name}" }, style = MaterialTheme.typography.labelMedium, color = Color(0xFFE3D8FF))
-            Text(message.text, color = Color.White)
+            if (message.attachments.isNotEmpty()) Text(message.attachments.joinToString(" · ") { "${it.capability.name.lowercase()} ${it.name}" }, style = MaterialTheme.typography.labelMedium, color = Aurora.colors.onGradient.copy(alpha = .8f))
+            Text(message.text, color = Aurora.colors.onGradient)
         }
     }
 }
@@ -170,9 +173,9 @@ private fun AssistantBubble(answer: String, reasoning: String, streaming: Boolea
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
         Surface(
             shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .72f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(.92f)
+            color = Aurora.colors.glass,
+            border = BorderStroke(1.dp, Aurora.colors.glassEdge),
+            modifier = Modifier.fillMaxWidth(.94f)
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (reasoning.isNotBlank()) {
@@ -226,7 +229,7 @@ private fun RichMarkdown(source: String) {
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = .35f))
                     ) { InlineMarkdownText(block.text, Modifier.padding(12.dp), italic = true) }
                     is MarkdownBlock.Code -> Surface(
-                        color = RuntimeBackground.copy(alpha = .82f),
+                        color = Aurora.colors.background.copy(alpha = .7f),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
@@ -305,7 +308,7 @@ private fun InlineMarkdownText(
 
 @Composable
 private fun ThinkingIndicator(label: String) {
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .68f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+    Surface(shape = RoundedCornerShape(20.dp), color = Aurora.colors.glass, border = BorderStroke(1.dp, Aurora.colors.glassEdge)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -331,7 +334,7 @@ private fun ChatComposer(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 10.dp)
-            .padding(bottom = if (navigationVisible) 96.dp else 0.dp),
+            .padding(bottom = if (navigationVisible) 94.dp else 0.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (state.attachments.isNotEmpty()) {
@@ -347,46 +350,28 @@ private fun ChatComposer(
             }
         }
         val composerShape = RoundedCornerShape(30.dp)
+        val aurora = Aurora.colors
         Box(
             Modifier
                 .fillMaxWidth()
-                .shadow(
-                    elevation = 14.dp,
-                    shape = composerShape,
-                    clip = false,
-                    ambientColor = RuntimeDeepPurple.copy(alpha = .28f),
-                    spotColor = RuntimeDeepPurple.copy(alpha = .62f)
-                )
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            RuntimePurple.copy(alpha = .94f),
-                            RuntimeDeepPurple.copy(alpha = .78f),
-                            RuntimePurple.copy(alpha = .38f)
-                        )
-                    ),
-                    composerShape
-                )
-                .padding(1.dp)
+                .aiGlow(30.dp)
+                .clip(composerShape)
+                .background(aurora.glassStrong.copy(alpha = .9f).compositeOver(aurora.background))
+                .aiEdge(composerShape)
         ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(29.dp),
-                color = RuntimeSurface.copy(alpha = .88f),
-                shadowElevation = 0.dp
-            ) {
+            run {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box {
-                        FilledIconButton(
+                        IconButton(
                             onClick = { attachmentMenuOpen = true },
                             enabled = !state.generating && capabilities.any { it == ModelCapability.VISION || it == ModelCapability.AUDIO },
                             modifier = Modifier.size(44.dp)
                         ) {
-                            Icon(Icons.Default.Add, "Add image or audio")
+                            Icon(Icons.Default.Add, "Add image or audio", tint = if (!state.generating && capabilities.any { it == ModelCapability.VISION || it == ModelCapability.AUDIO }) MaterialTheme.colorScheme.onSurface else aurora.muted.copy(alpha = .5f))
                         }
                         DropdownMenu(expanded = attachmentMenuOpen, onDismissRequest = { attachmentMenuOpen = false }) {
                             if (ModelCapability.VISION in capabilities) {
@@ -425,12 +410,21 @@ private fun ChatComposer(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { onSubmit() })
                     )
-                    FilledIconButton(
+                    val canSend = state.generating || (state.active != null && prompt.isNotBlank())
+                    Surface(
                         onClick = if (state.generating) onStop else onSubmit,
-                        enabled = state.generating || (state.active != null && prompt.isNotBlank()),
-                        modifier = Modifier.size(46.dp)
+                        enabled = canSend,
+                        modifier = Modifier.size(44.dp),
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        contentColor = if (canSend) aurora.onGradient else aurora.muted
                     ) {
-                        Icon(if (state.generating) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send, if (state.generating) "Stop generation" else "Send message")
+                        Box(
+                            Modifier.fillMaxSize().then(if (canSend) Modifier.background(auroraGradient()) else Modifier.background(aurora.muted.copy(alpha = .16f))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(if (state.generating) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send, if (state.generating) "Stop generation" else "Send message", Modifier.size(20.dp))
+                        }
                     }
                 }
             }

@@ -71,8 +71,8 @@ internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = RuntimeNavigationContentPadding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "status") {
             RuntimeHeroCard {
-                Text(statusHeadline(state, metrics, device), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(statusDetail(state, metrics, device), color = Color(0xFFE3D8FF))
+                Text(statusHeadline(state, metrics, device), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Text(statusDetail(state, metrics, device), color = Aurora.colors.muted)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GlanceNumber(
                         "Speed",
@@ -84,8 +84,8 @@ internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: 
                     GlanceNumber("Phone", device.temperatureText, "Battery temperature; the runtime slows down or pauses when the phone is hot", Modifier.weight(1f))
                 }
                 when {
-                    state.active == null -> Button(onClick = onModels, modifier = Modifier.fillMaxWidth()) { Text("Choose a model") }
-                    else -> Button(onClick = onChat, modifier = Modifier.fillMaxWidth()) { Text("Open chat") }
+                    state.active == null -> GradientButton("Choose a model", onClick = onModels, modifier = Modifier.fillMaxWidth())
+                    else -> GradientButton("Open chat", onClick = onChat, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -115,13 +115,15 @@ internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: 
             RuntimeCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Local endpoint", fontWeight = FontWeight.Bold)
+                        Text("Local endpoint", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (EndpointService.running) "On · 127.0.0.1:${LocalEndpointServer.DEFAULT_PORT}" else "Off · only built-in apps can connect",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            if (EndpointService.running) "127.0.0.1:${LocalEndpointServer.DEFAULT_PORT}" else "Only built-in apps can connect",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Aurora.colors.muted
                         )
                     }
-                    TextButton(onClick = onApps) { Text("Manage apps") }
+                    if (EndpointService.running) StatusMark("On", RuntimeGreen) else StatusMark("Off", Aurora.colors.muted)
+                    TextButton(onClick = onApps) { Text("Manage") }
                 }
             }
         }
@@ -179,8 +181,8 @@ internal fun AppsScreen() {
             RuntimeHeroCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Local endpoint", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(if (endpointOn) "On · apps you allow can connect" else "Off", color = Color(0xFFE3D8FF))
+                        Text("Local endpoint", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        StatusMark(if (endpointOn) "On · apps you allow can connect" else "Off", if (endpointOn) RuntimeGreen else Aurora.colors.muted)
                     }
                     Switch(
                         checked = endpointOn,
@@ -195,9 +197,9 @@ internal fun AppsScreen() {
                     "OpenAI-compatible API at http://127.0.0.1:${LocalEndpointServer.DEFAULT_PORT}/v1 and on the local socket \"${LocalEndpointServer.LOCAL_SOCKET_NAME}\". " +
                         "It never listens on Wi-Fi, and refuses web pages.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFE3D8FF)
+                    color = Aurora.colors.muted
                 )
-                EndpointService.lastStartError?.takeIf { !endpointOn }?.let { Text(it, color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall) }
+                EndpointService.lastStartError?.takeIf { !endpointOn }?.let { Text(it, color = RuntimeRed, style = MaterialTheme.typography.bodySmall) }
                 if (!notificationsAllowed) {
                     OutlinedButton(onClick = { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Show a notification while it runs")
@@ -214,9 +216,9 @@ internal fun AppsScreen() {
         }
         items(grants, key = { it.packageName }) { grant ->
             RuntimeCard {
-                Text(grant.appLabel.ifBlank { grant.packageName }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(grant.appLabel.ifBlank { grant.packageName }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(grant.packageName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(grant.scopes.joinToString(" · ") { it.label }, color = MaterialTheme.colorScheme.secondary)
+                Text(grant.scopes.joinToString(" · ") { it.label }, style = MaterialTheme.typography.bodyMedium)
                 val hours = ((grant.expiresAtMillis - System.currentTimeMillis()) / 3_600_000).coerceAtLeast(0)
                 Text(
                     "${grant.requestsPerMinute} requests per minute · key renews in $hours h · ${sessions[grant.appLabel] ?: 0} open",
@@ -263,7 +265,7 @@ internal enum class RuntimePreset(val title: String, val description: String) {
 internal fun PresetPicker(settings: RuntimeSettings, update: (RuntimeSettings) -> Unit) {
     val current = RuntimePreset.matching(settings)
     RuntimeCard {
-        Text("How should the runtime behave?", fontWeight = FontWeight.Bold)
+        Text("How should the runtime behave?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         RuntimePreset.entries.forEach { preset ->
             val selected = preset == current
             Surface(
@@ -286,7 +288,7 @@ internal fun PresetPicker(settings: RuntimeSettings, update: (RuntimeSettings) -
 internal fun ExpandHeader(title: String, expanded: Boolean, toggle: () -> Unit) {
     Surface(onClick = toggle, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (expanded) "Hide $title" else "Show $title")
         }
     }
@@ -295,15 +297,15 @@ internal fun ExpandHeader(title: String, expanded: Boolean, toggle: () -> Unit) 
 @Composable
 private fun GlanceNumber(label: String, value: String, meaning: String, modifier: Modifier = Modifier) {
     Column(modifier.semantics { contentDescription = "$label: $value. $meaning" }) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color(0xFFE3D8FF))
-        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = Aurora.colors.muted)
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun MetricLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, Modifier.weight(1f), color = Aurora.colors.muted)
         Text(value, fontWeight = FontWeight.SemiBold)
     }
 }

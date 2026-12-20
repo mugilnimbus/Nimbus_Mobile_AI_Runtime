@@ -33,8 +33,12 @@ class AccessActivity : Activity() {
             return grant(store, caller, existing.scopes, userApproved = false)
         }
         val reason = intent.getStringExtra("reason")?.take(200)?.let { "\n\nThe app says (not checked by the runtime): \"$it\"" }.orEmpty()
-        val dialog = AlertDialog.Builder(this)
+        // The dialog follows the light or dark choice made in Nimbus AI.
+        val systemDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val dialogTheme = if (AppearanceStore(this).dark(systemDark)) android.R.style.Theme_DeviceDefault_Dialog_Alert else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        val dialog = AlertDialog.Builder(this, dialogTheme)
             .setTitle("Allow ${identity.label} to use the on-device model?")
+            .setIcon(dialogLogo())
             .setMessage(
                 "App: $caller\n\nIt will be able to:\n" + requested.joinToString("\n") { "• ${it.label}" } +
                     "\n\nEverything stays on this phone. You can remove access in Nimbus AI at any time." + reason
@@ -66,6 +70,13 @@ class AccessActivity : Activity() {
                 .putExtra("scopes", grant.scopes.map { it.name }.toTypedArray())
         )
         finish()
+    }
+
+    /** The Nimbus planet at the size of a dialog icon, so the user sees who is asking. */
+    private fun dialogLogo(): android.graphics.drawable.Drawable {
+        val px = (32 * resources.displayMetrics.density).toInt()
+        val source = android.graphics.BitmapFactory.decodeResource(resources, R.drawable.nimbus_planet)
+        return android.graphics.drawable.BitmapDrawable(resources, android.graphics.Bitmap.createScaledBitmap(source, px, px, true))
     }
 
     private fun finishWith(code: Int, message: String) {
