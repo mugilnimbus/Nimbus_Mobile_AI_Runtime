@@ -210,7 +210,9 @@ data class RuntimeSessionConfig(
     val capabilities: Set<ModelCapability>,
     val systemPrompt: String,
     val contextLimit: Int,
-    val settings: RuntimeSettings
+    val settings: RuntimeSettings,
+    /** Functions the model may call. The client runs them and sends back each result. */
+    val tools: List<ToolSpec> = emptyList()
 )
 
 data class RuntimeSessionMessage(
@@ -240,7 +242,11 @@ data class RuntimeGenerationResult(
     val outputTokens: Int,
     val estimatedContextTokens: Int,
     val contextLimit: Int,
-    val generationMilliseconds: Long
+    val generationMilliseconds: Long,
+    /** Tool calls the model wrote instead of, or after, its text. */
+    val toolCalls: List<ToolCallItem> = emptyList(),
+    /** Prompt tokens the engine reused from its cache. */
+    val cachedPromptTokens: Int = 0
 )
 
 class RuntimeSessionException(val code: String, message: String) : IllegalStateException(message)

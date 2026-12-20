@@ -36,6 +36,7 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
     private val workers = ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(QUEUED_CONNECTIONS))
     private val inFlight = ConcurrentHashMap<String, AtomicInteger>()
     private val running = AtomicBoolean(false)
+    private val responses = ResponsesApi(context, engine, this)
     private var tcp: ServerSocket? = null
     private var local: LocalServerSocket? = null
 
@@ -86,7 +87,7 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
 
     private class HttpRequest(val method: String, val path: String, val headers: Map<String, String>, var body: ByteArray = ByteArray(0))
 
-    private class HttpError(val status: Int, val type: String, val code: String, message: String) : Exception(message)
+    internal class HttpError(val status: Int, val type: String, val code: String, message: String) : Exception(message)
 
     private fun handle(input: InputStream, output: OutputStream, peerUid: Int?) {
         val response = Response(output)
@@ -137,6 +138,8 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
             request.method == "GET" && path == "/v1/models" -> response.json(200, models().also { requireScope(grant, EndpointScope.CHAT) })
             request.method == "GET" && path == "/v1/nimbus/status" -> response.json(200, status(grant).also { requireScope(grant, EndpointScope.CHAT) })
             request.method == "POST" && path == "/v1/chat/completions" -> chatCompletions(request.json(), grant, response)
+            request.method == "POST" && path == "/v1/responses" -> responses.create(request.json(), grant, response)
+            request.method == "DELETE" && path.startsWith("/v1/responses/") -> responses.delete(path.removePrefix("/v1/responses/"), grant, response)
             request.method == "POST" && path == "/v1/embeddings" -> embeddings(request.json(), grant, response)
             request.method == "POST" && path == "/v1/nimbus/sessions" -> openNimbusSession(request.json(), grant, response)
             sessionPath != null && request.method == "POST" && sessionPath.groupValues[2] == "/messages" ->
@@ -283,9 +286,9 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
             if (body.has("seed")) put(InferenceProtocol.FIELD_SEED, body.optInt("seed"))
         }
 
-    private class ChatTurn(val role: String, val content: Any?)
+    internal class ChatTurn(val role: String, val content: Any?)
     private class ParsedChat(val system: String, val history: List<Pair<String, String>>, val last: ChatTurn)
-    private class UserContent(val text: String, val attachments: List<ChatAttachment>, val capabilities: Set<ModelCapability>)
+    internal class UserContent(val text: String, val attachments: List<ChatAttachment>, val capabilities: Set<ModelCapability>)
 
     private fun parseChatMessages(messages: JSONArray): ParsedChat {
         val turns = (0 until messages.length()).map { index ->
@@ -303,27 +306,28 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         return ParsedChat(system, history, last)
     }
 
-    private fun textOf(content: Any?): String = when (content) {
+    internal fun textOf(content: Any?): String = when (content) {
         is String -> content
         is JSONArray -> (0 until content.length()).mapNotNull { content.optJSONObject(it) }
-            .filter { it.optString("type") == "text" }.joinToString("\n") { it.optString("text") }
+            .filter { it.optString("type") in setOf("text", "input_text", "output_text") }.joinToString("\n") { it.optString("text") }
         else -> ""
     }
 
     /** Text plus image and audio parts. Only inline data is accepted; the runtime never fetches URLs. */
-    private fun userContent(turn: ChatTurn, grant: EndpointGrant, files: MutableList<File>): UserContent {
+    internal fun userContent(turn: ChatTurn, grant: EndpointGrant, files: MutableList<File>): UserContent {
         val attachments = mutableListOf<ChatAttachment>()
         val capabilities = mutableSetOf(ModelCapability.TEXT)
         val limits = RuntimeSettingsStore(context).load()
         (turn.content as? JSONArray)?.let { parts ->
-            val count = (0 until parts.length()).count { parts.optJSONObject(it)?.optString("type") in setOf("image_url", "input_audio") }
+            val count = (0 until parts.length()).count { parts.optJSONObject(it)?.optString("type") in setOf("image_url", "input_image", "input_audio") }
             if (count > limits.maxImages) throw HttpError(400, "invalid_request_error", "too_many_attachments", "Send at most ${limits.maxImages} images or audio clips per message")
             for (index in 0 until parts.length()) {
                 val part = parts.optJSONObject(index) ?: continue
                 when (part.optString("type")) {
-                    "image_url" -> {
+                    "image_url", "input_image" -> {
                         requireScope(grant, EndpointScope.VISION)
-                        val url = part.optJSONObject("image_url")?.optString("url").orEmpty()
+                        // Chat Completions nests the URL; the Responses API puts it on the part.
+                        val url = part.optJSONObject("image_url")?.optString("url") ?: part.optString("image_url")
                         if (!url.startsWith("data:image/")) throw HttpError(400, "invalid_request_error", "image_not_inline", "Send images as data:image/...;base64 URLs")
                         attachments += ChatAttachment(writeTemp(url.substringAfter("base64,"), ".image", files, limits.maxAttachmentMegabytes).absolutePath, "image-$index", ModelCapability.VISION)
                         capabilities += ModelCapability.VISION
@@ -355,7 +359,7 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         return File.createTempFile("http-", suffix, directory).also { it.writeBytes(bytes); files += it }
     }
 
-    private fun requireScope(grant: EndpointGrant, scope: EndpointScope) {
+    internal fun requireScope(grant: EndpointGrant, scope: EndpointScope) {
         if (scope !in grant.scopes) throw HttpError(403, "permission_error", "missing_scope", "This app was not allowed to: ${scope.label.lowercase()}")
     }
 
@@ -399,11 +403,11 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         return body
     }
 
-    private class Response(private val output: OutputStream) {
+    internal class Response(private val output: OutputStream) {
         private var started = false
 
         fun json(status: Int, body: JSONObject) {
-            if (started) return event(JSONObject().put("error", body.optJSONObject("error"))).also { done() }
+            if (started) return event(JSONObject().put("type", "error").put("error", body.optJSONObject("error"))).also { done() }
             started = true
             val bytes = body.toString().toByteArray()
             output.write("HTTP/1.1 $status ${reason(status)}\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())

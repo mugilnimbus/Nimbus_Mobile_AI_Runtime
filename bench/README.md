@@ -12,6 +12,14 @@ Measures the Nimbus AI on a real phone through its public Binder contract. The `
 
 Raw results go to `var/bench/<label>/`. Kept results go to `bench/results/`.
 
+Check the Responses API on the phone, with native tool calls, `previous_response_id`, streaming and delete:
+
+```bash
+uv run python bench/responses_check.py
+```
+
+Add `--model gemma-4-e4b-it` to check the LiteRT-LM engine instead of the NPU.
+
 ## Method
 
 | Item | Value |

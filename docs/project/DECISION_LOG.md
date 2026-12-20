@@ -1,5 +1,29 @@
 # Nimbus AI — decision log
 
+## Unreleased — Engine adapters behind one API
+
+**Decision:** Nimbus AI is an inference server with one stable API and replaceable engines.
+
+```text
+API layer   /v1/responses · /v1/chat/completions · /v1/embeddings · /v1/models
+   ▼
+Sessions    history, tool calls, limits
+   ▼
+Router      picks an engine by what the request needs
+   ▼
+TextEngine  capabilities · load · generate (stream) · cancel · close
+   ├─ LiteRT-LM adapter   GPU or CPU; text, images, audio
+   └─ GenieX adapter      NPU; text
+```
+
+| Rule | Reason |
+|---|---|
+| Clients use only the OpenAI-compatible API | A new engine needs no client change |
+| Tool calls are native in the API | Each adapter maps tools to its engine: chat template, parser, grammar |
+| Engine settings stay in Nimbus AI | MTP, backend, grammar and context are not part of the API |
+| Local HTTP with a user-granted token is the app transport | It works whatever key signs each app |
+
+
 ## Unreleased — NPU backend through Qualcomm GenieX
 
 **Decision:** text turns of Gemma 4 E2B run on the Snapdragon NPU through GenieX 0.13.0 when the "Gemma 4 E2B · NPU pack" is installed. LiteRT-LM stays the engine for images, audio, other models and phones without the pack.

@@ -6,6 +6,10 @@ Each version lists what was added, changed, fixed and removed.
 
 ### Added
 
+- OpenAI Responses API at `POST /v1/responses` and `DELETE /v1/responses/{id}`: native tool calls, `previous_response_id`, JSON-schema replies, image parts and streaming. The runtime keeps the chat, so a client sends only new input.
+- Native tool calls on both engines. The NPU engine renders tools with the model's chat template and parses Gemma 4 tool calls; LiteRT-LM uses its own tool support.
+- Engine adapters behind one `TextEngine` interface. The session layer routes each turn to GenieX (NPU) or LiteRT-LM and falls back when the NPU fails before any text.
+- `bench/responses_check.py` checks the Responses API on a phone.
 - NPU backend: with the "Gemma 4 E2B · NPU pack" installed (2.9 GB), Auto runs text turns on the Snapdragon NPU through Qualcomm GenieX. On a Snapdragon 8 Elite the Finance prompt's first token falls from 0.7 s to 55 ms. Images and audio stay on the GPU.
 - Reply schemas also work on the NPU: the runtime turns the JSON schema into a llama.cpp grammar.
 - A `schema` benchmark workload that sends a reply schema.
@@ -23,6 +27,9 @@ Each version lists what was added, changed, fixed and removed.
 - Gemma 4 E4B in the download catalog (3.49 GB, pinned revision and SHA-256). It gives better answers than E2B, runs slower and needs a phone with 12 GB of memory or more.
 
 ### Changed
+
+- A silent token renewal starts the local endpoint again while the user has it on, for example after an update or a restart.
+- LiteRT-LM usage reports the whole prompt, with the kept part as cached tokens, like the NPU engine.
 
 - Minimum Android version is 8.1 (API 27), for GenieX. The APK grows from 97 MB to 153 MB with the NPU libraries.
 - The app is named Nimbus AI. Its Android ID `com.nimbus.ai.runtime`, the contract package and the Binder permission do not change, so it updates in place and keeps its models.

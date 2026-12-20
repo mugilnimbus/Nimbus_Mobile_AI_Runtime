@@ -55,13 +55,44 @@ class NpuBackendTest {
     }
 
     @Test
-    fun npuChatKeepsRolesAndOrder() {
-        val messages = npuChatMessages(
+    fun npuChatKeepsRolesOrderAndToolTurns() {
+        val call = ToolCallItem("call_1", "spending_summary", """{"period":"this_month"}""")
+        val messages = genieMessages(
             "system text",
-            listOf(RuntimeHistoryMessage("user", "hi"), RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, "hello")),
-            "next"
+            listOf(
+                RuntimeHistoryMessage("user", "hi"),
+                RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, "", listOf(call)),
+                RuntimeHistoryMessage(ROLE_TOOL_TURN, """{"total":3}""", toolCallId = "call_1", toolName = "spending_summary"),
+                RuntimeHistoryMessage(ROLE_TOOL_TURN, "<tool_result tool_call_id=\"x\">old</tool_result>")
+            )
         )
-        assertEquals(listOf("system", "user", "assistant", "user"), messages.map { it.role })
-        assertEquals(listOf("system text", "hi", "hello", "next"), messages.map { it.content })
+        assertEquals(listOf("system", "user", "assistant", "tool", "user"), messages.map { it.role })
+        assertEquals("spending_summary", messages[2].toolCalls.single().name)
+        assertEquals("call_1", messages[3].toolCallId)
+        assertEquals("spending_summary", messages[3].toolName)
+    }
+
+    @Test
+    fun toolsBecomeOpenAiFunctionTools() {
+        assertEquals(
+            """[{"type":"function","function":{"name":"a","description":"Adds \"x\"","parameters":{"type":"object"}}}]""",
+            openAiToolsJson(listOf(ToolSpec("a", "Adds \"x\"", """{"type":"object"}""")))
+        )
+    }
+
+    @Test
+    fun compactionKeepsPinnedTurnsAndNeverStartsWithAToolResult() {
+        val call = ToolCallItem("c", "t", "{}")
+        val history = listOf(
+            RuntimeHistoryMessage("user", "ledger overview"),
+            RuntimeHistoryMessage("user", "q1"),
+            RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, "", listOf(call)),
+            RuntimeHistoryMessage(ROLE_TOOL_TURN, "{}", toolCallId = "c", toolName = "t"),
+            RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, "a1"),
+            RuntimeHistoryMessage("user", "q2"),
+            RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, "a2")
+        )
+        assertEquals(listOf("ledger overview", "q2", "a2"), compactedRuntimeHistory(history, keepMessages = 4, pinnedTurns = 1).map { it.content })
+        assertEquals(listOf("ledger overview", "q2", "a2"), compactedRuntimeHistory(history, keepMessages = 2, pinnedTurns = 1).map { it.content })
     }
 }

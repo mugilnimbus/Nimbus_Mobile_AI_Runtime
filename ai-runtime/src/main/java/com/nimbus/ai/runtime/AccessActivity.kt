@@ -28,7 +28,8 @@ class AccessActivity : Activity() {
         val existing = store.grants().firstOrNull { it.packageName == caller && it.certificateSha256 == identity.certificateSha256 }
         if (existing != null && existing.scopes.containsAll(requested)) {
             // Access lasts until the user removes it; only the token is short-lived. Same app, same key, nothing new: renew silently.
-            // A silent renewal never turns the endpoint on, so the user's "Turn off" stays in force.
+            // A silent renewal starts the endpoint again only while the user has it on (after an update or a restart
+            // the service is not running); the user's "Turn off" stays in force.
             return grant(store, caller, existing.scopes, userApproved = false)
         }
         val reason = intent.getStringExtra("reason")?.take(200)?.let { "\n\nThe app says (not checked by the runtime): \"$it\"" }.orEmpty()
@@ -54,7 +55,7 @@ class AccessActivity : Activity() {
 
     private fun grant(store: EndpointTokenStore, caller: String, scopes: Set<EndpointScope>, userApproved: Boolean) {
         val (token, grant) = store.issue(caller, scopes)
-        if (userApproved) EndpointService.start(this)
+        if (userApproved || (EndpointService.enabled(this) && !EndpointService.running)) EndpointService.start(this)
         setResult(
             RESULT_OK,
             Intent()

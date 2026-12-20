@@ -48,7 +48,7 @@ The runtime serves any app on the phone through one API. That API is the same AP
 | Stored by the runtime | SHA-256 hash only, with package name and certificate digest |
 | Lifetime | Access token 24 h; renewed through the intent or the Binder call, where the runtime verifies the app |
 | Revocation | Apps screen; uninstalling the app revokes its tokens |
-| Consent lifetime | Access lasts until the user removes it. A silent renewal gives a new token only to the same package with the same signing key, and never turns the endpoint on |
+| Consent lifetime | Access lasts until the user removes it. A silent renewal gives a new token only to the same package with the same signing key. It starts the endpoint again only while the user has it on, for example after an update or a restart |
 | Scopes | `chat`, `vision`, `audio`, `embeddings`, `sessions`, `tools` |
 | Limits per app | Requests per minute, tokens per day, maximum context, priority (foreground or background) |
 
@@ -57,6 +57,8 @@ The runtime serves any app on the phone through one API. That API is the same AP
 | Method and path | Purpose | Compatible with |
 |---|---|---|
 | `GET /v1/models` | Installed models and their capabilities | OpenAI |
+| `POST /v1/responses` | Chat with native tool calls, `previous_response_id`, `text.format` JSON schema, image parts and streaming with server-sent events (SSE) | OpenAI Responses |
+| `DELETE /v1/responses/{id}` | Close the chat of its newest response | OpenAI Responses |
 | `POST /v1/chat/completions` | Chat, streaming with server-sent events (SSE), tool calls, image and audio content parts | OpenAI |
 | `POST /v1/embeddings` | Vectors for personal RAG (retrieval-augmented generation) | OpenAI |
 | `POST /v1/nimbus/sessions` | Open a session that keeps its context on the device, so later turns skip re-reading the history | Nimbus |
@@ -64,6 +66,18 @@ The runtime serves any app on the phone through one API. That API is the same AP
 | `DELETE /v1/nimbus/sessions/{id}` | Close a session | Nimbus |
 | `GET /v1/nimbus/status` | Ready state, backend, queue length, thermal state | Nimbus |
 | Planned: `POST /v1/nimbus/collections/...` | On-device vector store for RAG: add, search, delete documents | Nimbus |
+
+Responses API rules:
+
+| Rule | Value |
+|---|---|
+| New chat | No `previous_response_id`. `instructions` and `tools` are fixed for the chat. Earlier `input` items become kept history; the last user message or the final `function_call_output` items are the new turn |
+| Continue | `previous_response_id` must name the chat's newest response. An older or closed id gets `404 previous_response_not_found` |
+| Tools | Function tools only, at most 64, names `[A-Za-z0-9_-]{1,64}`, at most 64,000 characters together. The runtime returns tool calls; the app runs them |
+| Empty reply after a tool result | Valid: the model ended its turn |
+| Usage | `input_tokens` is the whole prompt; `input_tokens_details.cached_tokens` is the part the engine kept from the previous turn |
+| Extension | `nimbus`: `backend`, `context_tokens`, `context_limit`, `generation_ms` |
+| Scope | `chat`; image parts also need `vision` |
 
 Errors use the OpenAI error shape: `{"error": {"type", "code", "message"}}`. HTTP status codes follow common practice: 401 bad token, 403 missing scope, 429 limit reached, 503 model not ready or phone too hot.
 

@@ -10,6 +10,7 @@ import com.geniex.sdk.GenieXSdk
 import com.geniex.sdk.LlmWrapper
 import com.geniex.sdk.ModelManagerWrapper
 import com.geniex.sdk.bean.ChatMessage
+import com.geniex.sdk.bean.ToolCall
 import com.geniex.sdk.bean.GenerationConfig
 import com.geniex.sdk.bean.HubSource
 import com.geniex.sdk.bean.LlmCreateInput
@@ -53,6 +54,7 @@ class GenieActivity : Activity() {
                 when (action) {
                     "list" -> list()
                     "pull" -> pull()
+                    "tools" -> tools()
                     else -> bench()
                 }
             }.getOrElse { JSONObject().put("error", it.stackTraceToString().take(4000)) }.put("label", label).put("action", action)
@@ -103,6 +105,39 @@ class GenieActivity : Activity() {
         error?.let { error(it) }
         return JSONObject().put("pulled", model).put("seconds", (SystemClock.elapsedRealtime() - started) / 1000)
             .put("paths", ModelManagerWrapper.getPaths(model).toString())
+    }
+
+    /** Native tool calls: what the chat template writes, the grammar it returns, and the raw reply. */
+    private suspend fun tools(): JSONObject {
+        val model = intent.getStringExtra("model")!!
+        val paths = ModelManagerWrapper.getPaths(model) ?: error("Model not pulled: $model")
+        val llm = LlmWrapper.builder().llmCreateInput(
+            LlmCreateInput(model_path = paths.model_path, tokenizer_path = paths.tokenizer_path,
+                config = ModelConfig(nCtx = 4_096), runtime_id = paths.runtime_id, compute_unit = intent.getStringExtra("unit") ?: "npu")
+        ).build().getOrThrow()
+        val tools = """[{"type":"function","function":{"name":"add_expense","description":"Prepare an expense card for the user to save.","parameters":{"type":"object","properties":{"amount":{"type":"number"},"category":{"type":"string"},"account":{"type":"string"},"note":{"type":"string"}},"required":["amount","account"]}}},{"type":"function","function":{"name":"spending_summary","description":"Total spending for a period.","parameters":{"type":"object","properties":{"period":{"type":"string","enum":["today","this_month"]}},"required":["period"]}}}]"""
+        val out = JSONObject()
+        val useGrammar = intent.getBooleanExtra("grammar", true)
+        suspend fun turn(name: String, messages: Array<ChatMessage>) {
+            val t = llm.applyChatTemplate(messages, tools, false).getOrThrow()
+            val text = StringBuilder()
+            llm.generateStreamFlow(prompt = t.formattedText, config = GenerationConfig(maxTokens = 160,
+                samplerConfig = SamplerConfig(temperature = 0f, chatTemplateGrammar = if (useGrammar) t.chatTemplateGrammar else null))).collect { r ->
+                when (r) { is LlmStreamResult.Token -> text.append(r.text); is LlmStreamResult.Error -> throw r.throwable; else -> Unit }
+            }
+            out.put(name, JSONObject().put("promptTail", t.formattedText.takeLast(1500)).put("promptHead", t.formattedText.take(1800))
+                .put("grammar", t.chatTemplateGrammar?.toString()?.take(2500) ?: JSONObject.NULL).put("reply", text.toString()))
+            llm.reset()
+        }
+        val system = ChatMessage("system", "You are a finance assistant. Use the tools when they help.")
+        turn("call", arrayOf(system, ChatMessage("user", "I paid 4 euros for coffee from my Bank account.")))
+        turn("query", arrayOf(system, ChatMessage("user", "How much did I spend this month?")))
+        turn("plain", arrayOf(system, ChatMessage("user", "What is compound interest? One sentence.")))
+        turn("result", arrayOf(system, ChatMessage("user", "How much did I spend this month?"),
+            ChatMessage("assistant", "", listOf(ToolCall("call_1", "spending_summary", """{"period":"this_month"}"""))),
+            ChatMessage("tool", """{"total":"312.40 EUR","entries":17}""", emptyList(), "call_1", "spending_summary")))
+        llm.close()
+        return out
     }
 
     private suspend fun bench(): JSONObject {

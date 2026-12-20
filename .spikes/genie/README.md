@@ -56,6 +56,19 @@ The LiteRT-LM row comes from `bench/results/1.0.0-final-energy.md` (Finance work
 | Llama 3.2 3B | The AI Hub pull failed (`rc=-100000`); the cause was not found (possibly the Meta licence gate) |
 | Download | The AI Hub S3 bucket served 0.2 to 2 MB/s for a long stretch, then 20 MB/s. A pull can be resumed |
 
+### Native tool calls, Gemma 4 E2B Q4_0 on the NPU
+
+Tools passed to `applyChatTemplate`, with the template's lazy grammar · run: `--es action tools`
+
+| Prompt | Reply |
+|---|---|
+| "I paid 4 euros for coffee from my Bank account." | `add_expense{account:"Bank account",amount:4,category:"Coffee",note:"Coffee"}` |
+| "How much did I spend this month?" | `spending_summary{period:"this_month"}` |
+| "What is compound interest? One sentence." | Plain text, no tool call |
+| The `spending_summary` result returned as a `tool` message | "The total amount you spent this month is 312.40 EUR across 17 entries." |
+
+**Decision:** native tool calls on the NPU, parsed by the runtime. **Reason:** GenieX renders the tools in Gemma 4's own format, but does not parse tool calls in the output.
+
 ## Not measured
 
 Energy per answer, behaviour when hot, Gemma 4 vision and audio through GenieX (needs `mmproj`; audio is untested), long chats with KV cache reuse, and memory use.

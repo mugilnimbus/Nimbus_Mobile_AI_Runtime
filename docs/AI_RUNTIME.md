@@ -78,7 +78,7 @@ Service: `com.nimbus.ai.runtime.InferenceService`
 Action: `com.nimbus.ai.action.INFERENCE`
 Permission: `com.nimbus.ai.permission.USE_INFERENCE` (`signature`)
 
-The Binder endpoint is for same-signature apps. While an app's request runs, and for one minute after, `InferenceWorkService` keeps Nimbus AI in the foreground with a low-priority notification, because some Android builds freeze a process that has only a bound service. The local endpoint (`127.0.0.1:8765` and LocalSocket `nimbus-runtime`) is for apps the user allows; it never listens on a LAN address. Prompts and responses are excluded from Nimbus AI logs.
+The Binder endpoint is for same-signature apps. Other apps, Venusta included, use the local endpoint's OpenAI Responses API ([endpoint design](project/ENDPOINT_DESIGN.md)). While an app's request runs, and for one minute after, `InferenceWorkService` keeps Nimbus AI in the foreground with a low-priority notification, because some Android builds freeze a process that has only a bound service. The local endpoint (`127.0.0.1:8765` and LocalSocket `nimbus-runtime`) is for apps the user allows; it never listens on a LAN address. Prompts and responses are excluded from Nimbus AI logs.
 
 Nimbus AI source and the Binder contract live in this repository. Clone [Venusta](https://github.com/mugilnimbus/Venusta) beside it, publish the contract first, then build Finance from its `android/` folder:
 

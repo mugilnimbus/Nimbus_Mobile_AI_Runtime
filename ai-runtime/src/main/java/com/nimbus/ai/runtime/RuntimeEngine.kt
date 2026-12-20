@@ -2,34 +2,19 @@ package com.nimbus.ai.runtime
 
 import android.content.ComponentCallbacks2
 import android.content.Context
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.CoroutineScope
 import android.os.PowerManager
 import android.os.SystemClock
-import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.BenchmarkInfo
-import com.google.ai.edge.litertlm.Content
-import com.google.ai.edge.litertlm.Contents
-import com.google.ai.edge.litertlm.Conversation
-import com.google.ai.edge.litertlm.ConversationConfig
-import com.google.ai.edge.litertlm.Engine
-import com.google.ai.edge.litertlm.EngineConfig
-import com.google.ai.edge.litertlm.ExperimentalApi
-import com.google.ai.edge.litertlm.ExperimentalFlags
-import com.google.ai.edge.litertlm.ResponseFormat
-import com.google.ai.edge.litertlm.Message
-import com.google.ai.edge.litertlm.SamplerConfig
-import com.google.ai.edge.litertlm.ThinkingConfig
 import com.nimbus.ai.contract.InferenceProtocol
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -40,33 +25,38 @@ import java.time.format.DateTimeFormatter
 import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicInteger
 
-@OptIn(ExperimentalApi::class)
+/**
+ * The session layer: sessions, history, limits, metrics and the engine router. It never talks
+ * to an inference library itself; each engine is a [TextEngine] adapter. Every API entry point
+ * (the Binder service, the HTTP endpoint and the built-in chat) uses this class.
+ */
 class RuntimeEngine(private val context: Context) : Closeable {
     private data class SessionRecord(
         val config: RuntimeSessionConfig,
         var state: String = InferenceProtocol.SESSION_OPEN,
-        var conversation: Conversation? = null,
         var activeRequestId: String? = null,
+        /** The engine writing the active request, for cancellation. */
+        var activeEngine: TextEngine? = null,
         var messageCount: Int = 0,
         var estimatedContextTokens: Int = estimatedTokenCount(config.systemPrompt.length),
         val history: ArrayDeque<RuntimeHistoryMessage> = ArrayDeque(),
+        /** Changes whenever [history] is rewritten instead of appended to. */
+        var historyRevision: Long = 0,
+        /** Leading turns that compaction keeps, such as a client's background facts. */
+        var pinnedTurns: Int = 0,
         val completedRequestIds: ArrayDeque<String> = ArrayDeque(),
         /** Set when a user message fits only after the retained history is compacted. */
-        var compactBeforeNextRequest: Boolean = false,
-        /** True while this session's request runs on the NPU engine. */
-        var onNpu: Boolean = false
+        var compactBeforeNextRequest: Boolean = false
     )
 
     private val engineMutex = Mutex()
     private val sessionLock = Any()
     private val sessions = linkedMapOf<RuntimeSessionKey, SessionRecord>()
-    /** Sessions removed to make room; their conversations close at the next engine step. */
+    /** Sessions removed to make room; their native state is dropped at the next engine step. */
     private val evicted = mutableListOf<SessionRecord>()
-    private var engine: Engine? = null
-    private var loadedIdentity: String? = null
-    private var loadedProfile: EngineProfile? = null
-    private var loadedModelId: String? = null
-    private val npu = NpuTextEngine(context)
+    private val liteRt = LiteRtTextEngine(context)
+    private val genieX = GenieXTextEngine(context) { model -> RuntimeModelStore(context).npuPackFor(model)?.let { RuntimeModelStore(context).companionFor(it) } }
+    private val engines: List<TextEngine> = listOf(genieX, liteRt)
 
     private fun SessionRecord.profile() = EngineProfile(
         capabilities = config.capabilities,
@@ -104,11 +94,30 @@ class RuntimeEngine(private val context: Context) : Closeable {
      * Gives a new session the earlier turns of a stateless chat request. Roles are "user" and "model".
      * Allowed only before the session's first message.
      */
-    fun seedHistory(key: RuntimeSessionKey, turns: List<Pair<String, String>>) = synchronized(sessionLock) {
+    fun seedHistory(key: RuntimeSessionKey, turns: List<Pair<String, String>>) =
+        seedTurns(key, turns.map { (role, text) -> RuntimeHistoryMessage(role, text) }, pinned = false)
+
+    /**
+     * Gives a new session its earlier turns, with tool calls and tool results. With [pinned],
+     * compaction keeps these turns, so a client's background facts stay in the chat.
+     */
+    internal fun seedTurns(key: RuntimeSessionKey, turns: List<RuntimeHistoryMessage>, pinned: Boolean) = synchronized(sessionLock) {
         val record = sessions[key] ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session is not open")
-        if (record.conversation != null || record.history.isNotEmpty()) throw RuntimeSessionException("SESSION_BUSY", "History can be set only before the first message")
-        turns.forEach { (role, text) -> record.history.addLast(RuntimeHistoryMessage(role, text)) }
-        record.estimatedContextTokens += estimatedTokenCount(turns.sumOf { it.second.length })
+        if (record.history.isNotEmpty() || record.messageCount > 0) throw RuntimeSessionException("SESSION_BUSY", "History can be set only before the first message")
+        turns.forEach(record.history::addLast)
+        if (pinned) record.pinnedTurns = turns.size
+        record.estimatedContextTokens += estimatedTokenCount(turns.sumOf { it.characters })
+    }
+
+    /** Adds turns to an idle session without a reply, such as all but the last of several tool results. */
+    internal fun appendTurns(key: RuntimeSessionKey, messages: List<RuntimeSessionMessage>) = synchronized(sessionLock) {
+        val record = sessions[key] ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session is not open")
+        if (record.activeRequestId != null) throw RuntimeSessionException("SESSION_BUSY", "This session is already generating a response")
+        messages.forEach { message ->
+            val turn = historyTurn(record, message)
+            record.history.addLast(turn)
+            record.estimatedContextTokens += estimatedTokenCount(turn.characters)
+        }
     }
 
     fun sessionStatus(key: RuntimeSessionKey): RuntimeSessionStatus = synchronized(sessionLock) {
@@ -142,8 +151,6 @@ class RuntimeEngine(private val context: Context) : Closeable {
         }
         var enteredModel = false
         val started = System.currentTimeMillis()
-        val streamedText = BoundedStreamingText()
-        var usedBackend = "Not loaded"
         try {
             return engineMutex.withLock {
                 closeEvicted()
@@ -159,95 +166,109 @@ class RuntimeEngine(private val context: Context) : Closeable {
                     sharedEngineProfile(
                         requesting = record.profile(),
                         others = sessions.values.filter { it !== record && it.config.modelId == model.id }.map { it.profile() },
-                        loaded = loadedProfile?.takeIf { loadedModelId == model.id }
+                        loaded = liteRt.loadedProfile?.takeIf { liteRt.loadedModelId == model.id }
                     )
                 }
-                runOnNpu(record, model, store, message, profile, started, streamedText, onDelta) { enteredModel = true }
-                    ?.let { return@withLock it }
-                val active = withContext(Dispatchers.Default) {
-                    ensureEngine(store.fileFor(model), model, profile, record.config.settings)
-                }
-                usedBackend = _metrics.value.backend
-                if (record.compactBeforeNextRequest || (record.conversation != null && shouldRotateNativeHistory(record, message))) {
-                    record.compactBeforeNextRequest = false
-                    val retained = compactedRuntimeHistory(
-                        record.history.toList(),
-                        record.config.settings.retainedHistoryMessages
-                    )
-                    runCatching { record.conversation?.close() }
-                    record.conversation = createConversation(active, record, retained)
-                    record.history.clear()
-                    retained.forEach(record.history::addLast)
-                    record.estimatedContextTokens = estimatedTokenCount(
-                        record.config.systemPrompt.length + retained.sumOf { it.content.length }
-                    )
-                    _metrics.value = _metrics.value.logged("Retained session context compacted without changing its session ID")
-                }
-                val conversation = record.conversation ?: createConversation(active, record, record.history.toList())
-                    .also { created -> synchronized(sessionLock) { record.conversation = created } }
-                val parts = message.attachments.map { attachment ->
-                    when (attachment.capability) {
-                        ModelCapability.VISION -> Content.ImageFile(attachment.path)
-                        ModelCapability.AUDIO -> Content.AudioFile(attachment.path)
-                        ModelCapability.TEXT -> Content.Text(
-                            File(attachment.path).readText().take(record.config.settings.maxTextAttachmentCharacters)
+                if (record.compactBeforeNextRequest) compact(record)
+                val turn = synchronized(sessionLock) { historyTurn(record, message) }
+                val pack = store.npuPackFor(model)
+                val grammar = record.config.settings.responseSchema?.let(JsonSchemaGrammar::toGbnf)
+                val npuGuard = NpuCrashGuard(context)
+                val useNpu = runsOnNpu(
+                    choice = record.config.settings.backend,
+                    packInstalled = pack != null,
+                    npuCrashed = npuGuard.consumeCrashMark(),
+                    hasMedia = message.attachments.any { it.capability == ModelCapability.VISION || it.capability == ModelCapability.AUDIO },
+                    schemaExpressible = (record.config.settings.responseSchema == null || grammar != null || record.config.tools.isNotEmpty()) &&
+                        !record.config.settings.thinkingEnabled
+                )
+                val route = if (useNpu && pack != null) listOf(genieX to store.fileFor(pack), liteRt to store.fileFor(model)) else listOf(liteRt to store.fileFor(model))
+                if (record.config.settings.backend == RuntimeBackend.NPU && !useNpu) log("This request needs the GPU engine")
+                var reply: EngineReply? = null
+                val visible = StringBuilder()
+                for ((index, step) in route.withIndex()) {
+                    val (engine, file) = step
+                    // One engine at a time keeps memory low: the NPU model and the LiteRT-LM model never load together.
+                    engines.filter { it !== engine && it.loaded }.forEach { other -> other.release(); log("${other.label} engine released for the ${engine.label} engine") }
+                    val request = synchronized(sessionLock) {
+                        EngineRequest(
+                            session = key, model = model, modelFile = file, profile = profile, settings = record.config.settings,
+                            systemPrompt = record.config.systemPrompt, tools = record.config.tools, history = record.history.toList(),
+                            historyRevision = record.historyRevision, turn = turn, attachments = message.attachments, grammar = grammar
                         )
-                        ModelCapability.EMBEDDING -> throw RuntimeSessionException("INVALID_ATTACHMENT", "Embedding is not an attachment type")
                     }
-                } + Content.Text(message.modelContent())
-                update(RuntimePhase.GENERATING, "Generating response", model.name)
-                enteredModel = true
-                var lastMetricsAt = 0L
-                withContext(Dispatchers.Default) {
-                    // With a reply schema, LiteRT-LM decodes only replies that match it.
-                    val format = record.config.settings.responseSchema?.let { ResponseFormat.json(it) }
-                    conversation.sendMessageAsync(Contents.of(parts), responseFormat = format).collect { response ->
-                        val chunk = response.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
-                        if (chunk.isNotEmpty()) {
-                            streamedText.append(chunk)
-                            onDelta(chunk)
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - lastMetricsAt >= METRICS_UPDATE_INTERVAL_MS) {
-                                updateProgress(streamedText.value().length, started)
-                                lastMetricsAt = now
+                    val isNpu = engine === genieX
+                    if (isNpu) npuGuard.markAttempt()
+                    synchronized(sessionLock) { record.activeEngine = engine }
+                    update(RuntimePhase.GENERATING, "Generating response", model.name)
+                    enteredModel = true
+                    var lastMetricsAt = 0L
+                    val attempt = runCatching {
+                        withContext(Dispatchers.Default) {
+                            engine.generate(request, events(model)) { chunk ->
+                                visible.append(chunk)
+                                onDelta(chunk)
+                                val now = SystemClock.elapsedRealtime()
+                                if (now - lastMetricsAt >= METRICS_UPDATE_INTERVAL_MS) {
+                                    updateProgress(visible.length, started)
+                                    lastMetricsAt = now
+                                }
                             }
                         }
                     }
+                    if (isNpu) npuGuard.clearAttempt()
+                    val failure = attempt.exceptionOrNull()
+                    if (failure == null) { reply = attempt.getOrThrow(); break }
+                    // A failed NPU turn that wrote nothing falls back to the next engine.
+                    if (failure is CancellationException || visible.isNotEmpty() || index == route.lastIndex) throw failure
+                    engine.release()
+                    log("${engine.label} answer failed; ${failure.message ?: "error"}. Using the ${route[index + 1].first.label} engine")
                 }
-                val result = streamedText.value().trim()
-                if (result.isBlank()) throw RuntimeSessionException("EMPTY_RESPONSE", "The model returned an empty response")
-                val counted = runCatching { conversation.getBenchmarkInfo() }.getOrNull()?.takeIf { it.lastPrefillTokenCount > 0 }
-                updateSafeMetrics(record, message, result.length, started, counted)
-                completeRequest(record, message, result, counted?.let { it.lastPrefillTokenCount + it.lastDecodeTokenCount })
-                if (usedBackend == "GPU") GpuCrashGuard(context).clearAttempt()
+                val answer = reply!!
+                // After a tool result an empty reply is the model ending its turn: the tool already did the work.
+                if (answer.text.isBlank() && answer.toolCalls.isEmpty() && !turn.isNativeToolResult) {
+                    throw RuntimeSessionException("EMPTY_RESPONSE", "The model returned an empty response")
+                }
+                completeRequest(record, message, turn, answer)
                 scheduleIdleUnload(record.config.settings.idleUnloadMinutes)
+                val elapsed = System.currentTimeMillis() - started
+                val outputTokens = answer.outputTokens ?: estimatedTokenCount(answer.text.length)
                 _metrics.value = _metrics.value.copy(
                     phase = RuntimePhase.READY,
                     currentTask = "Ready",
-                    generationMilliseconds = System.currentTimeMillis() - started,
+                    backend = answer.backend,
+                    generationMilliseconds = elapsed,
+                    promptTokens = answer.promptTokens ?: estimatedTokenCount(record.config.systemPrompt.length + record.history.sumOf { it.characters }),
+                    outputTokens = outputTokens,
+                    prefillTokensPerSecond = answer.prefillTokensPerSecond,
+                    decodeTokensPerSecond = answer.decodeTokensPerSecond.takeIf { it > 0 } ?: (outputTokens * 1000.0 / elapsed.coerceAtLeast(1)),
                     completedRequests = _metrics.value.completedRequests + 1,
                     lastError = null
-                ).logged("Response completed for ${record.config.clientName}")
+                ).logged("Response completed for ${record.config.clientName} on ${answer.backend}" +
+                    (if (answer.toolCalls.isNotEmpty()) " with ${answer.toolCalls.size} tool call(s)" else "") +
+                    (if (answer.reusedPromptTokens > 0) " (${answer.reusedPromptTokens} prompt tokens reused)" else ""))
                 RuntimeGenerationResult(
-                    text = result,
-                    backend = usedBackend,
+                    text = answer.text.trim(),
+                    backend = answer.backend,
                     modelId = model.id,
                     modelName = model.name,
                     promptTokens = _metrics.value.promptTokens,
-                    outputTokens = _metrics.value.outputTokens,
+                    outputTokens = outputTokens,
                     estimatedContextTokens = record.estimatedContextTokens,
                     contextLimit = record.config.contextLimit,
-                    generationMilliseconds = _metrics.value.generationMilliseconds
+                    generationMilliseconds = elapsed,
+                    toolCalls = answer.toolCalls,
+                    cachedPromptTokens = answer.reusedPromptTokens
                 )
             }
         } catch (cancelled: CancellationException) {
-            abandonRequest(key, message.requestId, restartRequired = enteredModel)
+            abandonRequest(key, message.requestId, restartRequired = false)
             _metrics.value = _metrics.value.copy(phase = RuntimePhase.READY, currentTask = "Cancelled").logged("Request cancelled")
             throw cancelled
         } catch (memory: OutOfMemoryError) {
             abandonRequest(key, message.requestId, restartRequired = true)
             invalidateEverySession()
-            closeEngineOnly()
+            releaseEngines()
             val error = RuntimeSessionException(
                 "OUT_OF_MEMORY",
                 "This model exhausted the phone's available memory. Close other apps, reduce the context, or choose a smaller model."
@@ -269,136 +290,15 @@ class RuntimeEngine(private val context: Context) : Closeable {
             ).logged("Error: ${error.message ?: error.javaClass.simpleName}")
             throw error
         } finally {
+            synchronized(sessionLock) { sessions[key]?.activeEngine = null }
             requestsInEngineOrQueue.decrementAndGet()
         }
     }
 
     fun cancelSessionRequest(key: RuntimeSessionKey, requestId: String): Boolean = synchronized(sessionLock) {
         val record = sessions[key]?.takeIf { it.activeRequestId == requestId } ?: return@synchronized false
-        if (record.onNpu) { npu.stop(); return@synchronized true }
-        record.conversation?.cancelProcess() != null
-    }
-
-    /**
-     * Runs one text request on the NPU engine, or returns null so the LiteRT-LM engine runs it.
-     * Call only while holding [engineMutex]. A failure before the first word also returns null.
-     */
-    private suspend fun runOnNpu(
-        record: SessionRecord,
-        model: InstalledModel,
-        store: RuntimeModelStore,
-        message: RuntimeSessionMessage,
-        profile: EngineProfile,
-        started: Long,
-        streamedText: BoundedStreamingText,
-        onDelta: (String) -> Unit,
-        onEnteredModel: () -> Unit
-    ): RuntimeGenerationResult? {
-        val settings = record.config.settings
-        val pack = store.npuPackFor(model)
-        val grammar = settings.responseSchema?.let(JsonSchemaGrammar::toGbnf)
-        val guard = NpuCrashGuard(context)
-        val chosen = runsOnNpu(
-            choice = settings.backend,
-            packInstalled = pack != null,
-            npuCrashed = guard.consumeCrashMark(),
-            hasMedia = message.attachments.any { it.capability == ModelCapability.VISION || it.capability == ModelCapability.AUDIO },
-            schemaExpressible = (settings.responseSchema == null || grammar != null) && !settings.thinkingEnabled
-        )
-        if (!chosen || pack == null) {
-            if (npu.loaded) { npu.close(); _metrics.value = _metrics.value.logged("NPU engine released for a GPU request") }
-            if (settings.backend == RuntimeBackend.NPU) _metrics.value = _metrics.value.logged("This request needs the GPU engine")
-            return null
-        }
-        // One engine at a time keeps memory low: the NPU model and the LiteRT-LM model never load together.
-        if (engine != null) {
-            synchronized(sessionLock) { sessions.values.forEach { runCatching { it.conversation?.close() }; it.conversation = null } }
-            closeLiteRtOnly()
-        }
-        val draft = store.companionFor(pack)
-        if (draft != null && !draft.isFile) lifecycleScope.launch(Dispatchers.IO) { store.repairCompanion(pack) }
-        guard.markAttempt()
-        val loadStarted = System.currentTimeMillis()
-        val loadedNow = runCatching { withContext(Dispatchers.IO) { npu.ensure(store.fileFor(pack), draft, profile.contextTokens) } }
-            .getOrElse { failure ->
-                guard.clearAttempt()
-                npu.close()
-                _metrics.value = _metrics.value.logged("NPU load failed; ${failure.message ?: "unsupported"}. Using the GPU engine")
-                return null
-            }
-        if (loadedNow) {
-            _metrics.value = _metrics.value.copy(loadMilliseconds = System.currentTimeMillis() - loadStarted)
-                .logged("${model.name} loaded on NPU${if (draft?.isFile == true) " with MTP" else ""}")
-        }
-        _metrics.value = _metrics.value.copy(backend = "NPU", activeModel = model.name, phase = RuntimePhase.READY)
-        if (record.compactBeforeNextRequest) {
-            record.compactBeforeNextRequest = false
-            val retained = compactedRuntimeHistory(record.history.toList(), settings.retainedHistoryMessages)
-            record.history.clear()
-            retained.forEach(record.history::addLast)
-            record.estimatedContextTokens = estimatedTokenCount(record.config.systemPrompt.length + retained.sumOf { it.content.length })
-            _metrics.value = _metrics.value.logged("Retained session context compacted without changing its session ID")
-        }
-        val attachedText = message.attachments.filter { it.capability == ModelCapability.TEXT }
-            .joinToString("") { File(it.path).readText().take(settings.maxTextAttachmentCharacters) + "\n\n" }
-        update(RuntimePhase.GENERATING, "Generating response", model.name)
-        onEnteredModel()
-        synchronized(sessionLock) { record.onNpu = true }
-        var lastMetricsAt = 0L
-        val stats = try {
-            withContext(Dispatchers.IO) {
-                npu.generate(record.config.systemPrompt, record.history.toList(), attachedText + message.modelContent(), settings, grammar) { chunk ->
-                    streamedText.append(chunk)
-                    onDelta(chunk)
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastMetricsAt >= METRICS_UPDATE_INTERVAL_MS) {
-                        updateProgress(streamedText.value().length, started)
-                        lastMetricsAt = now
-                    }
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            npu.stop()
-            throw cancelled
-        } catch (failure: Throwable) {
-            if (streamedText.value().isNotEmpty()) throw failure
-            guard.clearAttempt()
-            npu.close()
-            _metrics.value = _metrics.value.logged("NPU answer failed; ${failure.message ?: "error"}. Using the GPU engine")
-            return null
-        } finally {
-            synchronized(sessionLock) { record.onNpu = false }
-        }
-        guard.clearAttempt()
-        val result = streamedText.value().trim()
-        if (result.isBlank()) throw RuntimeSessionException("EMPTY_RESPONSE", "The model returned an empty response")
-        completeRequest(record, message, result, null)
-        synchronized(sessionLock) { record.estimatedContextTokens = stats.promptTokens + stats.reusedPromptTokens + stats.outputTokens }
-        scheduleIdleUnload(settings.idleUnloadMinutes)
-        val elapsed = System.currentTimeMillis() - started
-        _metrics.value = _metrics.value.copy(
-            phase = RuntimePhase.READY,
-            currentTask = "Ready",
-            backend = "NPU",
-            generationMilliseconds = elapsed,
-            promptTokens = stats.promptTokens + stats.reusedPromptTokens,
-            outputTokens = stats.outputTokens,
-            prefillTokensPerSecond = stats.prefillTokensPerSecond,
-            decodeTokensPerSecond = stats.decodeTokensPerSecond,
-            completedRequests = _metrics.value.completedRequests + 1,
-            lastError = null
-        ).logged("Response completed for ${record.config.clientName} on NPU (${stats.reusedPromptTokens} of ${stats.promptTokens + stats.reusedPromptTokens} prompt tokens reused)")
-        return RuntimeGenerationResult(
-            text = result,
-            backend = "NPU",
-            modelId = model.id,
-            modelName = model.name,
-            promptTokens = stats.promptTokens + stats.reusedPromptTokens,
-            outputTokens = stats.outputTokens,
-            estimatedContextTokens = record.estimatedContextTokens,
-            contextLimit = record.config.contextLimit,
-            generationMilliseconds = elapsed
-        )
+        record.activeEngine?.cancel(key) ?: return@synchronized false
+        true
     }
 
     suspend fun closeSession(key: RuntimeSessionKey): RuntimeSessionStatus {
@@ -411,13 +311,12 @@ class RuntimeEngine(private val context: Context) : Closeable {
                 estimatedContextTokens = 0
             )
         }
-        record.conversation?.cancelProcess()
+        record.activeEngine?.cancel(key)
         engineMutex.withLock {
             closeEvicted()
-            runCatching { record.conversation?.close() }
-            record.conversation = null
+            engines.forEach { it.forget(key) }
             record.state = InferenceProtocol.SESSION_CLOSED
-            if (!hasOpenSessions() && !RuntimeSettingsStore(context).load().keepWarm) closeEngineOnly()
+            if (!hasOpenSessions() && !RuntimeSettingsStore(context).load().keepWarm) releaseEngines()
         }
         return record.snapshot()
     }
@@ -438,18 +337,15 @@ class RuntimeEngine(private val context: Context) : Closeable {
     }
 
     /**
-     * Unloads the engine when no request runs. Sessions stay open and keep their history;
-     * the next message reloads the engine and rebuilds its conversation.
+     * Unloads the engines when no request runs. Sessions stay open and keep their history;
+     * the next message reloads an engine and rebuilds its native state.
      */
     suspend fun releaseEngineIfIdle(reason: String): Boolean {
         if (requestsInEngineOrQueue.get() > 0 || !engineMutex.tryLock()) return false
         try {
-            if ((engine == null && !npu.loaded) || requestsInEngineOrQueue.get() > 0) return false
+            if (engines.none { it.loaded } || requestsInEngineOrQueue.get() > 0) return false
             closeEvicted()
-            synchronized(sessionLock) {
-                sessions.values.forEach { record -> runCatching { record.conversation?.close() }; record.conversation = null }
-            }
-            closeEngineOnly()
+            releaseEngines()
             _metrics.value = _metrics.value.copy(phase = RuntimePhase.IDLE, backend = "Not loaded", currentTask = "Engine unloaded").logged("Engine unloaded: $reason")
             return true
         } finally {
@@ -473,14 +369,14 @@ class RuntimeEngine(private val context: Context) : Closeable {
     /** Call only while holding [engineMutex]. */
     private fun closeEvicted() {
         val records = synchronized(sessionLock) { evicted.toList().also { evicted.clear() } }
-        records.forEach { record -> runCatching { record.conversation?.close() }; record.conversation = null }
+        records.forEach { record -> engines.forEach { it.forget(record.config.key) } }
     }
 
     /** Runtime model/profile changes are safe only when every client explicitly closed its session. */
     suspend fun releaseForReconfiguration(): Boolean = engineMutex.withLock {
         closeEvicted()
         if (hasOpenSessions()) return@withLock false
-        closeEngineOnly()
+        releaseEngines()
         _metrics.value = _metrics.value.copy(phase = RuntimePhase.IDLE, backend = "Not loaded", currentTask = "Engine released")
         true
     }
@@ -499,12 +395,12 @@ class RuntimeEngine(private val context: Context) : Closeable {
             contextLimit = record.config.contextLimit
         )
         if (!fits(record.estimatedContextTokens)) {
-            // A new user turn may compact older history first, so check the
-            // compacted size before refusing the request.
+            // A new user turn may compact older history first, so check the compacted size before refusing the request.
             val compacted = compactedContextTokens(
                 record.config.systemPrompt.length,
                 record.history.toList(),
-                record.config.settings.retainedHistoryMessages
+                record.config.settings.retainedHistoryMessages,
+                record.pinnedTurns
             )
             if (message.role != InferenceProtocol.ROLE_USER || !fits(compacted)) {
                 throw RuntimeSessionException("CONTEXT_EXHAUSTED", "Close this session and open a new one; its context window is full")
@@ -515,12 +411,43 @@ class RuntimeEngine(private val context: Context) : Closeable {
         record.state = InferenceProtocol.SESSION_GENERATING
     }
 
-    private fun completeRequest(record: SessionRecord, message: RuntimeSessionMessage, result: String, countedTokens: Int?) = synchronized(sessionLock) {
+    /** Keeps the pinned turns and the newest retained turns. Call only while holding [engineMutex]. */
+    private fun compact(record: SessionRecord) = synchronized(sessionLock) {
+        record.compactBeforeNextRequest = false
+        val retained = compactedRuntimeHistory(record.history.toList(), record.config.settings.retainedHistoryMessages, record.pinnedTurns)
+        record.history.clear()
+        retained.forEach(record.history::addLast)
+        record.historyRevision++
+        record.estimatedContextTokens = estimatedTokenCount(record.config.systemPrompt.length + retained.sumOf { it.characters })
+        log("Retained session context compacted without changing its session ID")
+    }
+
+    /**
+     * The history turn for a client message. A tool result that answers a tool call in this chat
+     * becomes a native tool turn; any other tool result keeps the older text envelope.
+     */
+    private fun historyTurn(record: SessionRecord, message: RuntimeSessionMessage): RuntimeHistoryMessage {
+        if (message.role != InferenceProtocol.ROLE_TOOL) return RuntimeHistoryMessage(message.role, modelContentFor(message.role, message.content, message.toolCallId))
+        val call = record.history.reversed().asSequence().flatMap { it.toolCalls.asSequence() }.firstOrNull { it.id == message.toolCallId }
+            ?: return RuntimeHistoryMessage(ROLE_TOOL_TURN, modelContentFor(message.role, message.content, message.toolCallId))
+        return RuntimeHistoryMessage(ROLE_TOOL_TURN, message.content, toolCallId = call.id, toolName = call.name)
+    }
+
+    private fun completeRequest(record: SessionRecord, message: RuntimeSessionMessage, turn: RuntimeHistoryMessage, reply: EngineReply) = synchronized(sessionLock) {
         record.messageCount += 2
-        record.estimatedContextTokens += countedTokens ?: estimatedTokenCount(message.content.length + result.length)
-        record.history.addLast(RuntimeHistoryMessage(message.role, message.modelContent()))
-        record.history.addLast(RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, result))
-        while (record.history.size > record.config.settings.historyRotationMessages.coerceAtLeast(2) * 2) record.history.removeFirst()
+        record.history.addLast(turn)
+        record.history.addLast(RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, reply.text.trim(), reply.toolCalls))
+        record.estimatedContextTokens = when {
+            // Both engines report the whole prompt, cached part included.
+            reply.promptTokens != null -> reply.promptTokens + (reply.outputTokens ?: 0)
+            else -> record.estimatedContextTokens + estimatedTokenCount(turn.characters + reply.text.length)
+        }
+        if (record.history.size > MAX_HISTORY_TURNS) {
+            val retained = compactedRuntimeHistory(record.history.toList(), MAX_HISTORY_TURNS / 2, record.pinnedTurns)
+            record.history.clear()
+            retained.forEach(record.history::addLast)
+            record.historyRevision++
+        }
         record.activeRequestId = null
         record.state = InferenceProtocol.SESSION_OPEN
         record.completedRequestIds.addLast(message.requestId)
@@ -530,22 +457,17 @@ class RuntimeEngine(private val context: Context) : Closeable {
     private fun abandonRequest(key: RuntimeSessionKey, requestId: String, restartRequired: Boolean) = synchronized(sessionLock) {
         sessions[key]?.takeIf { it.activeRequestId == requestId }?.let { record ->
             record.activeRequestId = null
-            if (restartRequired) {
-                record.state = InferenceProtocol.SESSION_RESTART_REQUIRED
-                runCatching { record.conversation?.close() }
-                record.conversation = null
-            } else {
-                record.state = InferenceProtocol.SESSION_OPEN
-            }
+            // The turn was not added to the history, so the native state no longer matches it.
+            record.historyRevision++
+            record.state = if (restartRequired) InferenceProtocol.SESSION_RESTART_REQUIRED else InferenceProtocol.SESSION_OPEN
         }
     }
 
     private fun invalidateEverySession() = synchronized(sessionLock) {
         sessions.values.forEach { record ->
             record.activeRequestId = null
+            record.historyRevision++
             record.state = InferenceProtocol.SESSION_RESTART_REQUIRED
-            runCatching { record.conversation?.close() }
-            record.conversation = null
         }
     }
 
@@ -561,44 +483,6 @@ class RuntimeEngine(private val context: Context) : Closeable {
         }
     }
 
-    private fun RuntimeSessionMessage.modelContent(): String = modelContentFor(role, content, toolCallId)
-
-    private fun shouldRotateNativeHistory(record: SessionRecord, message: RuntimeSessionMessage): Boolean {
-        if (message.role != InferenceProtocol.ROLE_USER) return false
-        val threshold = if (record.config.contextLimit <= 4_096) 4 else 12
-        val configured = record.config.settings.historyRotationMessages
-        return record.history.size >= if (record.config.contextLimit <= 4_096) minOf(4, configured) else configured
-    }
-
-    private fun createConversation(active: Engine, record: SessionRecord, history: List<RuntimeHistoryMessage>): Conversation =
-        active.createConversation(
-            ConversationConfig(
-                systemInstruction = Contents.of(record.config.systemPrompt),
-                initialMessages = history.map { item ->
-                    when (item.role) {
-                        RUNTIME_HISTORY_MODEL_ROLE -> Message.model(item.content)
-                        // Protocol tool results already carry an explicit, escaped
-                        // <tool_result> envelope. Preserve the same native role used
-                        // during live generation when replaying bounded history.
-                        else -> Message.user(item.content)
-                    }
-                },
-                samplerConfig = SamplerConfig(
-                    record.config.settings.topK,
-                    record.config.settings.topP,
-                    record.config.settings.temperature,
-                    record.config.settings.seed
-                ),
-                prefillPrefaceOnInit = record.config.settings.prefillPrefaceOnInit,
-                maxOutputToken = record.config.settings.maxOutputTokens,
-                thinkingConfig = ThinkingConfig(
-                    record.config.settings.thinkingEnabled,
-                    record.config.settings.thinkingTokenBudget
-                ),
-                enableResponseFormat = record.config.settings.enableResponseFormat
-            )
-        )
-
     private fun SessionRecord.snapshot(created: Boolean = false) = RuntimeSessionStatus(
         sessionId = config.key.sessionId,
         clientName = config.clientName,
@@ -609,72 +493,16 @@ class RuntimeEngine(private val context: Context) : Closeable {
         created = created
     )
 
-    /** Call only while holding [engineMutex]. Sessions keep their history across a reload. */
-    private fun ensureEngine(file: File, model: InstalledModel, profile: EngineProfile, settings: RuntimeSettings): Engine {
-        val enabled = profile.capabilities
-        val identity = "${file.absolutePath}:${file.length()}:${file.lastModified()}:${settings.backend}:${settings.visionBackend}:${settings.audioBackend}:${profile.contextTokens}:${profile.maxImages}:${profile.mtp}:${enabled.sortedBy { it.name }}"
-        engine?.takeIf { loadedIdentity == identity }?.let { return it }
-        if (engine != null) {
-            // Another session needs a larger profile: release native conversations, keep their history,
-            // and rebuild each conversation on its next message.
-            synchronized(sessionLock) {
-                sessions.values.forEach { record -> runCatching { record.conversation?.close() }; record.conversation = null }
-            }
-            _metrics.value = _metrics.value.logged("Engine profile widened; open sessions keep their history")
+    private fun events(model: InstalledModel) = object : EngineEvents {
+        override fun log(message: String) = this@RuntimeEngine.log(message)
+        override fun loaded(backend: String, milliseconds: Long, note: String) {
+            _metrics.value = _metrics.value.copy(backend = backend, activeModel = model.name, loadMilliseconds = milliseconds)
+                .logged("${model.name} loaded on $backend${if (note.isNotBlank()) " $note" else ""}")
         }
-        closeLiteRtOnly()
-        ExperimentalFlags.enableSpeculativeDecoding = profile.mtp && model.id.startsWith("gemma-4")
-        // Exact per-turn prefill and decode token counts; replaces the characters / 4 estimate.
-        ExperimentalFlags.enableBenchmark = true
-        val cache = File(context.cacheDir, "litertlm").apply { mkdirs() }
-        val loadStarted = System.currentTimeMillis()
-        val gpu = GpuCrashGuard(context)
-        val order = runtimeBackendOrder(settings.backend, enabled)
-            .let { if (settings.backend.picksLiteRtBackend) gpuAllowedOrder(it, gpu.consumeCrashMark()) else it }
-        val attempts = order.map { choice ->
-            when (choice) {
-                RuntimeBackend.GPU -> "GPU" to Backend.GPU()
-                RuntimeBackend.CPU -> "CPU" to Backend.CPU()
-                RuntimeBackend.AUTO, RuntimeBackend.NPU -> error("AUTO and NPU must be resolved before engine initialisation")
-            }
-        }
-        var lastError: Throwable? = null
-        for ((name, backend) in attempts) {
-            // A GPU driver abort kills the process before Kotlin can catch it; the mark survives it.
-            if (name == "GPU" && settings.backend.picksLiteRtBackend) gpu.markAttempt()
-            val created = runCatching {
-                Engine(
-                    EngineConfig(
-                        modelPath = file.absolutePath,
-                        backend = backend,
-                        visionBackend = if (ModelCapability.VISION in enabled) resolvedComponentBackend(settings.visionBackend, Backend.GPU()) else null,
-                        audioBackend = if (ModelCapability.AUDIO in enabled) resolvedComponentBackend(settings.audioBackend, Backend.CPU()) else null,
-                        maxNumTokens = profile.contextTokens,
-                        maxNumImages = if (ModelCapability.VISION in enabled) profile.maxImages else null,
-                        cacheDir = cache.absolutePath
-                    )
-                ).also(Engine::initialize)
-            }
-            if (created.isSuccess) {
-                engine = created.getOrThrow()
-                loadedIdentity = identity
-                loadedProfile = profile
-                loadedModelId = model.id
-                _metrics.value = _metrics.value.copy(
-                    backend = name,
-                    activeModel = model.name,
-                    loadMilliseconds = System.currentTimeMillis() - loadStarted,
-                    phase = RuntimePhase.READY,
-                    currentTask = "Ready"
-                ).logged("${model.name} loaded on $name")
-                return engine!!
-            }
-            lastError = created.exceptionOrNull()
-            if (name == "GPU") gpu.clearAttempt()
-            _metrics.value = _metrics.value.logged("$name load failed; ${lastError?.message ?: "unsupported"}")
-            if (lastError is OutOfMemoryError) throw lastError
-        }
-        throw lastError ?: RuntimeSessionException("MODEL_LOAD_FAILED", "No supported backend could load this model")
+    }
+
+    private fun log(message: String) {
+        _metrics.value = _metrics.value.logged(message)
     }
 
     private fun update(phase: RuntimePhase, task: String, model: String) {
@@ -688,70 +516,37 @@ class RuntimeEngine(private val context: Context) : Closeable {
         )
     }
 
-    private fun updateSafeMetrics(record: SessionRecord, message: RuntimeSessionMessage, generatedCharacters: Int, started: Long, counted: BenchmarkInfo?) {
-        val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
-        val outputTokens = counted?.lastDecodeTokenCount ?: estimatedTokenCount(generatedCharacters)
-        _metrics.value = _metrics.value.copy(
-            generationMilliseconds = elapsed,
-            promptTokens = counted?.lastPrefillTokenCount ?: estimatedTokenCount(
-                record.config.systemPrompt.length + record.history.sumOf { it.content.length } + message.content.length
-            ),
-            outputTokens = outputTokens,
-            prefillTokensPerSecond = counted?.lastPrefillTokensPerSecond ?: 0.0,
-            decodeTokensPerSecond = counted?.lastDecodeTokensPerSecond ?: (outputTokens * 1000.0 / elapsed)
-        )
-    }
-
     private fun RuntimeMetrics.logged(message: String): RuntimeMetrics {
         val stamp = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
         return copy(log = (listOf("$stamp  $message") + log).take(30))
     }
 
-    /** Closes both engines. */
-    private fun closeEngineOnly() {
-        npu.close()
-        closeLiteRtOnly()
-    }
-
-    private fun closeLiteRtOnly() {
-        engine?.close()
-        engine = null
-        loadedIdentity = null
-        loadedProfile = null
-        loadedModelId = null
-    }
+    private fun releaseEngines() = engines.forEach { it.release() }
 
     override fun close() {
-        synchronized(sessionLock) {
-            sessions.values.forEach { runCatching { it.conversation?.close() } }
-            sessions.clear()
-        }
-        closeEngineOnly()
+        synchronized(sessionLock) { sessions.clear() }
+        releaseEngines()
         _metrics.value = _metrics.value.copy(phase = RuntimePhase.IDLE, backend = "Not loaded", currentTask = "Stopped")
     }
 
     companion object {
         private const val METRICS_UPDATE_INTERVAL_MS = 250L
         private const val MAX_REMEMBERED_REQUEST_IDS = 64
+        private const val MAX_HISTORY_TURNS = 400
     }
 }
 
-/** AUTO and NPU let the runtime choose the LiteRT-LM backend, and skip a GPU known to crash. */
-private val RuntimeBackend.picksLiteRtBackend get() = this == RuntimeBackend.AUTO || this == RuntimeBackend.NPU
-
-private fun resolvedComponentBackend(choice: RuntimeBackend, automatic: Backend): Backend = when (choice) {
-    RuntimeBackend.AUTO, RuntimeBackend.NPU -> automatic
-    RuntimeBackend.GPU -> Backend.GPU()
-    RuntimeBackend.CPU -> Backend.CPU()
+/**
+ * The pinned leading turns plus the newest [keepMessages] turns. The kept tail never starts with a
+ * model turn or a native tool result, so no tool result is separated from its call.
+ */
+internal fun compactedRuntimeHistory(history: List<RuntimeHistoryMessage>, keepMessages: Int = 2, pinnedTurns: Int = 0): List<RuntimeHistoryMessage> {
+    val pinned = history.take(pinnedTurns.coerceIn(0, history.size))
+    val tail = history.drop(pinned.size).takeLast(keepMessages.coerceAtLeast(0))
+        .dropWhile { it.role == RUNTIME_HISTORY_MODEL_ROLE || it.isNativeToolResult }
+    return pinned + tail
 }
 
-internal data class RuntimeHistoryMessage(val role: String, val content: String)
-internal const val RUNTIME_HISTORY_MODEL_ROLE = "model"
-
-internal fun compactedRuntimeHistory(history: List<RuntimeHistoryMessage>, keepMessages: Int = 2): List<RuntimeHistoryMessage> =
-    history.takeLast(keepMessages.coerceAtLeast(0))
-
-/** Estimated context after compaction keeps only the newest retained messages. */
 /**
  * Remembers a GPU or NPU attempt across process death. If the runtime starts and finds an
  * attempt that never finished, that backend crashed the process and AUTO stops using it.
@@ -831,8 +626,8 @@ internal fun gpuAllowedOrder(order: List<RuntimeBackend>, gpuCrashed: Boolean): 
 internal fun <K> oldestIdleSession(sessionsInOpeningOrder: List<Pair<K, Boolean>>): K? =
     sessionsInOpeningOrder.firstOrNull { (_, idle) -> idle }?.first
 
-internal fun compactedContextTokens(systemPromptCharacters: Int, history: List<RuntimeHistoryMessage>, keepMessages: Int): Int =
-    estimatedTokenCount(systemPromptCharacters + compactedRuntimeHistory(history, keepMessages).sumOf { it.content.length })
+internal fun compactedContextTokens(systemPromptCharacters: Int, history: List<RuntimeHistoryMessage>, keepMessages: Int, pinnedTurns: Int = 0): Int =
+    estimatedTokenCount(systemPromptCharacters + compactedRuntimeHistory(history, keepMessages, pinnedTurns).sumOf { it.characters })
 
 internal fun sessionContextHasCapacity(
     currentTokens: Int,
