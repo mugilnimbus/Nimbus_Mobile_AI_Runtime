@@ -83,18 +83,79 @@ The full protocol, session rules and limits are in [AI_RUNTIME.md](docs/AI_RUNTI
 
 ## Results
 
-Snapdragon 8 Elite (SM8750) · 16 GB RAM · Android 17 · runtime 1.0.0 · Gemma 4 E2B · phone unplugged
+All results come from one phone. Method, every run, and the commands to reproduce them: [bench/results/](bench/results/).
 
-| Workload | First token p50 | Whole answer p50 | Decode tok/s | Energy per answer |
-|---|---|---|---|---|
-| Finance assistant (1,459-token prompt) | 725 ms | 1.2 s | 47 | 0.67 mAh |
-| Chat (228-token answer) | 157 ms | 4.9 s | 48 | 1.77 mAh |
-| Follow-up in an open session | 211 ms | 0.5 s | 99 | 0.17 mAh |
-| Image question | 995 ms | 1.4 s | 61 | 1.06 mAh |
-| Audio question | 668 ms | 0.9 s | 51 | 0.56 mAh |
-| Cold start (model not loaded) | 4.4 s | 4.9 s | 45 | 2.33 mAh |
+### Test device
 
-Peak runtime memory: 995 MB. Against the first baseline, the Finance first token is 7.3× sooner and memory is 3.7× less. Method and all runs: [bench/results/](bench/results/).
+| Part | Specification |
+|---|---|
+| Phone | Xiaomi 15 Ultra, global model 25010PN30G |
+| Chipset | Qualcomm Snapdragon 8 Elite (SM8750), 3 nm |
+| CPU | 8 Oryon cores: 2 at 4.32 GHz, 6 at 3.53 GHz |
+| GPU | Adreno 830 |
+| NPU | Qualcomm Hexagon |
+| RAM | 16 GB LPDDR5X, 8,533 Mbps (15.5 GB visible to Android) |
+| Storage | 512 GB UFS 4.1 |
+| Battery | 5,410 mAh rated, silicon-carbon; 4,842 mAh learned capacity on this phone |
+| Software | Android 17, Xiaomi HyperOS 4.0, Linux kernel 6.6 |
+
+### Battery: tokens from one charge
+
+Runtime 1.1.3 · Gemma 4 E2B · chat answers back to back for 10 minutes · phone unplugged, screen on
+
+| Backend | Output tokens per 5,000 mAh | Above idle only | Speed after 10 min |
+|---|---|---|---|
+| NPU (the default for text) | about 400,000 | about 445,000 | 34 tok/s (from 44) |
+| GPU | about 518,000 | about 561,000 | 61 tok/s (from 63) |
+
+"Above idle only" subtracts what the phone draws with the screen on and no model loaded (160 mA), so it counts only the model's share of the battery.
+
+| State | Average current | Battery per hour |
+|---|---|---|
+| No model loaded | 160 mA | 3.3 % |
+| Model loaded on the GPU, no requests | 190 mA | 4.0 % |
+| Model loaded on the NPU, no requests | 306 mA | 6.3 % |
+| Chat without pause on the NPU | 1,612 mA | 33 % |
+| Chat without pause on the GPU | 2,087 mA | 43 % |
+
+**Known issue:** a loaded NPU model draws about 146 mA with no requests, five times the GPU's idle cost. Nimbus AI unloads it after 10 idle minutes, or 2 minutes in Battery saver.
+
+### Against runtime 1.0.0
+
+Same phone, same benchmark app and inputs, phone unplugged. 1.0.0 ran text on the GPU; 1.1.3 runs text on the NPU by default.
+
+| Workload | 1.0.0 first token | 1.1.3 first token (default) | 1.1.3 first token (GPU) | 1.0.0 decode tok/s | 1.1.3 decode tok/s (GPU) |
+|---|---|---|---|---|---|
+| Finance assistant (1,459-token prompt) | 725 ms | **51 ms** (NPU) | 726 ms | 47 | **65** |
+| Chat | 157 ms | **54 ms** (NPU) | 139 ms | 48 | **63** |
+| Follow-up in an open session | 211 ms | **55 ms** (NPU) | 131 ms | 99 | 97 |
+| Image question | 995 ms | **808 ms** (GPU) | — | 61 | 70 |
+| Audio question | **668 ms** | 1,485 ms (GPU) | — | 51 | 52 |
+| Cold start (model not loaded) | 4.4 s | **3.6 s** (NPU) | — | 45 | — |
+
+| Measure | 1.0.0 | 1.1.3 |
+|---|---|---|
+| Peak runtime memory | 995 MB | 1,045 MB in the default mix (NPU text, GPU image and audio); 910 MB GPU only |
+| Battery drain while idle | Not measured | Measured, table above |
+| Sustained use for 10 minutes | Not measured | Measured, table above |
+
+Between the two versions the GPU engine moved from LiteRT-LM 0.16.1 to 0.21.0, and the NPU path was added. Audio's first token is slower than in 1.0.0.
+
+### Tests
+
+Fresh clone, empty Gradle cache, strict dependency verification: 64 unit tests pass, 0 fail, 0 skipped; the release and benchmark builds succeed.
+
+| Test suite | Tests |
+|---|---|
+| Session protocol | 11 |
+| Model contract | 10 |
+| Chat presentation | 8 |
+| NPU backend | 8 |
+| Gemma 4 tool calls | 7 |
+| JSON schema grammar | 6 |
+| Model adoption after a reinstall | 6 |
+| Endpoint security | 5 |
+| Embedding input | 3 |
 
 ## Development
 

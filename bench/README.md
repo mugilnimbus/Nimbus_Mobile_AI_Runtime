@@ -9,6 +9,7 @@ Measures the Nimbus AI on a real phone through its public Binder contract. The `
 | Build and install the runtime (debug) and the bench app | `./gradlew :ai-runtime:assembleDebug :bench:assembleDebug` then `adb install -r` each APK |
 | Full baseline | `uv run python bench/run.py --label base --cold 5` |
 | One backend | `uv run python bench/run.py --label gpu --backend GPU --workloads finance,chat,followup` |
+| Battery drain | `uv run python bench/run.py --label drain --workloads sustained --runs 1 --warmup 0 --seconds 600` |
 
 Raw results go to `var/bench/<label>/`. Kept results go to `bench/results/`.
 
@@ -41,6 +42,9 @@ Add `--model gemma-4-e4b-it` to check the LiteRT-LM engine instead of the NPU.
 | image | One 1,024 × 768 PNG | 128 |
 | audio | 10 s, 16 kHz WAV | 128 |
 | cold start | Finance workload right after the runtime starts | 128 |
+| idle | No requests for `--seconds`, model not loaded | — |
+| idleloaded | One short answer to load the model, then no requests for `--seconds` | — |
+| sustained | Chat answers back to back for `--seconds`; records each answer's speed | 400 each |
 
 ## Limits
 
