@@ -2,9 +2,17 @@
 
 Each version lists what was added, changed, fixed and removed.
 
+## 1.1.2
+
+The first release for users. It holds everything listed under 1.1.1 and 1.1.0 below.
+
+### Changed
+
+- A new Nimbus AI release key. Version 1.1.1 was signed with an earlier key and withdrawn; if you installed it, uninstall it before you install this version. Uninstalling deletes the downloaded models.
+
 ## 1.1.1
 
-The first published release. It holds everything listed under 1.1.0 below: version 1.1.0 was tagged, but its release build failed, so it was never published.
+Withdrawn: signed with an earlier key. Version 1.1.0 was tagged, but its release build failed, so it was never published.
 
 ### Fixed
 

@@ -30,7 +30,7 @@ Nimbus AI runs inference only. It never executes a client's tools and has no acc
 
 | Item | State |
 |---|---|
-| Version | 1.1.1 |
+| Version | 1.1.2 |
 | Supported models | Gemma 4 E2B and E4B (LiteRT-LM, GPU or CPU); Gemma 4 E2B text on the Snapdragon NPU with the NPU pack; EmbeddingGemma 2 |
 | Client apps | Any app the user allows (local endpoint); apps signed with the same certificate (Binder) |
 | First client | [Venusta](https://github.com/mugilnimbus/Venusta) |
