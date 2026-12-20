@@ -62,7 +62,8 @@ class BenchActivity : Activity() {
             runs = intent.getIntExtra("runs", 5),
             warmup = intent.getIntExtra("warmup", 1),
             mtp = if (intent.hasExtra("mtp")) intent.getBooleanExtra("mtp", true) else null,
-            context = intent.getIntExtra("context", 4_096)
+            context = intent.getIntExtra("context", 4_096),
+            seconds = intent.getIntExtra("seconds", 300)
         )
         val intentToBind = Intent("com.nimbus.ai.action.INFERENCE").setPackage(RUNTIME)
         if (!bindService(intentToBind, connection, Context.BIND_AUTO_CREATE)) return finishWith(plan, JSONObject().put("error", "bind failed"))
@@ -102,7 +103,7 @@ class BenchActivity : Activity() {
         val output = JSONObject()
             .put("label", plan.label)
             .put("device", JSONObject().put("model", Build.MODEL).put("soc", Build.SOC_MODEL).put("android", Build.VERSION.RELEASE))
-            .put("plan", JSONObject().put("runs", plan.runs).put("warmup", plan.warmup).put("mtp", plan.mtp ?: JSONObject.NULL).put("context", plan.context))
+            .put("plan", JSONObject().put("runs", plan.runs).put("warmup", plan.warmup).put("mtp", plan.mtp ?: JSONObject.NULL).put("context", plan.context).put("seconds", plan.seconds))
             .put("runtimeBefore", JSONObject(service.statusJson))
         val workloads = JSONObject()
         plan.workloads.forEach { name ->
@@ -116,6 +117,9 @@ class BenchActivity : Activity() {
                     "followup" -> followUp(service, plan)
                     "image" -> single(service, plan, setOf("TEXT", "VISION"), BenchInputs.IMAGE_PROMPT, 128, Attachment(image, "VISION", "image/png"))
                     "audio" -> single(service, plan, setOf("TEXT", "AUDIO"), BenchInputs.AUDIO_PROMPT, 128, Attachment(audio, "AUDIO", "audio/wav"))
+                    "idle" -> drain { Thread.sleep(plan.seconds * 1000L); JSONObject() }
+                    "idleloaded" -> { single(service, plan, setOf("TEXT"), BenchInputs.CHAT_PROMPT, 32, null); drain { Thread.sleep(plan.seconds * 1000L); JSONObject() } }
+                    "sustained" -> drain { sustained(service, plan) }
                     else -> error("Unknown workload $name")
                 }
                 if (index >= plan.warmup) samples.put(sample.put("run", index - plan.warmup + 1))
@@ -125,7 +129,7 @@ class BenchActivity : Activity() {
         return output.put("workloads", workloads).put("runtimeAfter", JSONObject(service.statusJson))
     }
 
-    private data class Plan(val label: String, val workloads: List<String>, val runs: Int, val warmup: Int, val mtp: Boolean?, val context: Int)
+    private data class Plan(val label: String, val workloads: List<String>, val runs: Int, val warmup: Int, val mtp: Boolean?, val context: Int, val seconds: Int)
     private data class Attachment(val file: File, val capability: String, val mime: String)
 
     private fun openSession(service: IInferenceService, plan: Plan, capabilities: Set<String>, maxOutput: Int, schema: String? = null): String {
@@ -191,6 +195,67 @@ class BenchActivity : Activity() {
             .put("batteryTempTenthsC", plugged?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0)
             .put("thermalStatusBefore", thermalBefore)
             .put("thermalStatusAfter", power.currentThermalStatus)
+    }
+
+    /**
+     * Samples battery current every second while [work] runs, for the battery drain workloads:
+     * idle (runtime bound, model not loaded), idleloaded (model loaded, no requests) and sustained (answers back to back).
+     */
+    private fun drain(work: () -> JSONObject): JSONObject {
+        val battery = getSystemService(BatteryManager::class.java)
+        val power = getSystemService(PowerManager::class.java)
+        val currents = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val temps = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val sampling = java.util.concurrent.atomic.AtomicBoolean(true)
+        val sampler = thread(name = "drain") {
+            while (sampling.get()) {
+                currents += battery.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                temps += registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+                Thread.sleep(1000)
+            }
+        }
+        val chargeBefore = battery.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+        val percentBefore = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val thermalBefore = power.currentThermalStatus
+        val start = SystemClock.elapsedRealtime()
+        val result = work()
+        val durationMs = SystemClock.elapsedRealtime() - start
+        sampling.set(false)
+        sampler.join()
+        val chargeAfter = battery.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+        val plugged = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        return result
+            .put("durationMs", durationMs)
+            .put("currentSamplesMicroA", JSONArray(currents))
+            .put("batteryTempSamplesTenthsC", JSONArray(temps))
+            .put("chargeCounterBeforeMicroAh", chargeBefore)
+            .put("chargeCounterDeltaMicroAh", chargeAfter - chargeBefore)
+            .put("percentBefore", percentBefore)
+            .put("percentAfter", battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
+            .put("plugged", (plugged?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
+            .put("batteryTempTenthsC", temps.maxOrNull() ?: 0)
+            .put("thermalStatusBefore", thermalBefore)
+            .put("thermalStatusAfter", power.currentThermalStatus)
+    }
+
+    /** Chat answers back to back for plan.seconds; records each answer's speed to show any slowdown from heat. */
+    private fun sustained(service: IInferenceService, plan: Plan): JSONObject {
+        val end = SystemClock.elapsedRealtime() + plan.seconds * 1000L
+        val answers = JSONArray()
+        var outputTokens = 0
+        while (SystemClock.elapsedRealtime() < end) {
+            show("${plan.label}: sustained answer ${answers.length() + 1}")
+            val session = openSession(service, plan, setOf("TEXT"), 400)
+            try {
+                val one = send(service, session, BenchInputs.CHAT_PROMPT, null)
+                outputTokens += one.optInt("outputTokens")
+                answers.put(JSONObject().put("decodeTokensPerSecond", one.optDouble("decodeTokensPerSecond")).put("outputTokens", one.optInt("outputTokens"))
+                    .put("thermalStatus", getSystemService(PowerManager::class.java).currentThermalStatus))
+            } finally {
+                runCatching { service.closeSession(session) }
+            }
+        }
+        return JSONObject().put("answers", answers).put("outputTokens", outputTokens)
     }
 
     /** Sends one user message and times it from the client side. */
