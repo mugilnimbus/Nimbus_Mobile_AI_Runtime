@@ -165,6 +165,34 @@ class RuntimeModelStore(private val context: Context) {
         return deleted
     }
 
+    /**
+     * Lists again any catalog model whose file is already in the models folder but missing from the index,
+     * for example after a reinstall with the files moved back. A file counts only when its SHA-256 matches
+     * the catalog. A file that fails is remembered by name, size and time, so it is not hashed on every start.
+     * Reads whole files: call off the main thread. Returns the models it added.
+     */
+    @Synchronized fun adoptVerifiedFiles(): List<InstalledModel> {
+        val rejected = preferences.getStringSet("adopt_rejected", emptySet()).orEmpty()
+        val files = directory.listFiles().orEmpty().filter(File::isFile).associate { it.name to FileFacts(it.length(), it.lastModified()) }
+        val candidates = adoptionCandidates(publicModels, decodeIndex().map { it.id }.toSet(), files, rejected)
+        val adopted = mutableListOf<InstalledModel>()
+        val newlyRejected = mutableSetOf<String>()
+        candidates.forEach { catalog ->
+            val file = File(directory, "${catalog.id}${catalog.fileExtension}")
+            val sha = sha256(file)
+            if (!sha.equals(catalog.sha256, true)) { newlyRejected += adoptionKey(file.name, FileFacts(file.length(), file.lastModified())); return@forEach }
+            val model = InstalledModel(catalog.id, catalog.title, file.name, file.length(), sha,
+                catalog.capabilities, catalog.contextWindow, catalog.license, catalog.source, catalog.accelerates)
+            saveModel(model)
+            adopted += model
+        }
+        if (newlyRejected.isNotEmpty()) preferences.edit().putStringSet("adopt_rejected", rejected + newlyRejected).apply()
+        if (preferences.getString("active_id", null) == null) {
+            adopted.firstOrNull { !it.isEmbedding && !it.isNpuPack }?.let { preferences.edit().putString("active_id", it.id).apply() }
+        }
+        return adopted
+    }
+
     private fun saveModel(model: InstalledModel) = writeIndex(installed().filterNot { it.id == model.id } + model)
 
     /** Runtime 2.x kept its active model in private storage. Preserve that model as
@@ -286,4 +314,22 @@ class RuntimeModelStore(private val context: Context) {
         const val STORAGE_RESERVE_BYTES = 512L * 1024L * 1024L
         const val DOWNLOAD_FINALIZE_GRACE_MS = 2L * 60L * 1000L
     }
+}
+
+internal data class FileFacts(val bytes: Long, val modifiedMillis: Long)
+
+internal fun adoptionKey(name: String, facts: FileFacts) = "$name:${facts.bytes}:${facts.modifiedMillis}"
+
+/** Catalog models whose final file is in the folder, not yet indexed, the right size range, and not rejected before. */
+internal fun adoptionCandidates(
+    catalog: List<CatalogModel>,
+    indexedIds: Set<String>,
+    files: Map<String, FileFacts>,
+    rejected: Set<String>
+): List<CatalogModel> = catalog.filter { model ->
+    val name = "${model.id}${model.fileExtension}"
+    val facts = files[name] ?: return@filter false
+    model.sha256 != null && model.id !in indexedIds &&
+        facts.bytes in RuntimeModelStore.MIN_MODEL_BYTES..RuntimeModelStore.MAX_MODEL_BYTES &&
+        adoptionKey(name, facts) !in rejected
 }

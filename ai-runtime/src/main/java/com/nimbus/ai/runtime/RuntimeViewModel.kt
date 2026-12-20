@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import java.io.File
 import java.util.UUID
 
@@ -42,7 +44,15 @@ class RuntimeViewModel(application: Application) : AndroidViewModel(application)
     private var chatSessionId: String? = null
     private val chatOwnerUid = Process.myUid()
 
-    init { refresh(); viewModelScope.launch { pollDownloads() } }
+    init {
+        refresh()
+        viewModelScope.launch { pollDownloads() }
+        // Model files moved back after a reinstall are listed again once their checksums match.
+        viewModelScope.launch {
+            val adopted = withContext(Dispatchers.IO) { runCatching { store.adoptVerifiedFiles() }.getOrDefault(emptyList()) }
+            if (adopted.isNotEmpty()) { refresh(); notice("Found ${adopted.size} model${if (adopted.size == 1) "" else "s"} already on this phone") }
+        }
+    }
 
     fun refresh() { _state.value = _state.value.copy(installed = store.installed(), active = store.active(), download = store.pending(), freeBytes = store.usableBytes) }
     fun notice(text: String?) { _state.value = _state.value.copy(notice = text) }

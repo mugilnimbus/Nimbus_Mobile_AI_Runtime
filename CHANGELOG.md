@@ -2,6 +2,12 @@
 
 Each version lists what was added, changed, fixed and removed.
 
+## 1.1.3
+
+### Added
+
+- Nimbus AI lists again any catalog model whose file is already in its models folder, once the file's SHA-256 matches the catalog. Models moved back after a reinstall need no new download.
+
 ## 1.1.2
 
 The first release for users. It holds everything listed under 1.1.1 and 1.1.0 below.
