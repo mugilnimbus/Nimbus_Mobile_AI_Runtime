@@ -12,10 +12,33 @@ android {
         applicationId = "com.nimbus.ai.runtime"
         minSdk = 27
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.0.0"
+        versionCode = 28
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    // Release signing comes from the environment, so the key never enters git. The release workflow
+    // sets these from GitHub secrets; on this computer, set them in the shell to build a signed APK.
+    val releaseKeystore = System.getenv("NIMBUS_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+    signingConfigs {
+        if (releaseKeystore != null) create("release") {
+            storeFile = file(releaseKeystore)
+            storePassword = System.getenv("NIMBUS_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("NIMBUS_KEY_ALIAS")
+            keyPassword = System.getenv("NIMBUS_KEY_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+            isMinifyEnabled = false
+        }
+    }
+
+    // Lint in this Android Gradle Plugin crashes on this Kotlin version ("KaCallableMemberCall, but interface
+    // was expected"), on every commit, so the release build skips lint's release check. Upgrading the plugin
+    // brings lint back.
+    lint { checkReleaseBuilds = false }
 
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {

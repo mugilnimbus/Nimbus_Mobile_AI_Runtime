@@ -2,10 +2,13 @@
 
 Each version lists what was added, changed, fixed and removed.
 
-## Unreleased
+## 1.1.0
 
 ### Added
 
+- A new look shared with Venusta: soft coloured glows behind frosted-glass cards, the Nimbus planet logo, and a frosted tab bar.
+- Settings > Appearance: System default, Pearl (light) or Night (dark), and six glow colours: Venus, Aurora, Purple, Emerald, Ocean and Sunset.
+- Release APKs signed with the Nimbus AI release key, published by a GitHub workflow when a version tag is pushed.
 - OpenAI Responses API at `POST /v1/responses` and `DELETE /v1/responses/{id}`: native tool calls, `previous_response_id`, JSON-schema replies, image parts and streaming. The runtime keeps the chat, so a client sends only new input.
 - Native tool calls on both engines. The NPU engine renders tools with the model's chat template and parses Gemma 4 tool calls; LiteRT-LM uses its own tool support.
 - Engine adapters behind one `TextEngine` interface. The session layer routes each turn to GenieX (NPU) or LiteRT-LM and falls back when the NPU fails before any text.
@@ -28,6 +31,7 @@ Each version lists what was added, changed, fixed and removed.
 
 ### Changed
 
+- The Allow screen shows the Nimbus logo and follows the light or dark choice.
 - A silent token renewal starts the local endpoint again while the user has it on, for example after an update or a restart.
 - LiteRT-LM usage reports the whole prompt, with the kept part as cached tokens, like the NPU engine.
 

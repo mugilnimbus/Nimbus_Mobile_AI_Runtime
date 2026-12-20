@@ -6,9 +6,14 @@ Nimbus AI is an Android app that runs language models on the phone and serves th
 
 How it works: Nimbus AI loads one model with LiteRT-LM and keeps an isolated session for each calling app. Apps connect through an OpenAI-compatible endpoint on `127.0.0.1` after the user allows them, or through a Binder interface if they share Nimbus AI's signing key.
 
-```bash
-git clone https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime.git
-```
+## Install
+
+1. On the phone, open the [latest release](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/releases/latest) and download `nimbus-ai-<version>.apk`.
+2. Open the file and allow the install when Android asks.
+3. Open Nimbus AI, go to **Models**, and download Gemma 4 E2B (2.4 GB).
+4. To let another app use the model, turn the endpoint on in **Apps**. The app asks you once on an Allow screen.
+
+An update installs over the old version and keeps the models. A debug build from source has a different key: Android refuses to update it with a release APK, and uninstalling it deletes the downloaded models.
 
 ## What it does
 
@@ -25,8 +30,8 @@ Nimbus AI runs inference only. It never executes a client's tools and has no acc
 
 | Item | State |
 |---|---|
-| Version | 1.0.0, debug-signed test build |
-| Supported model | Gemma 4 E2B (LiteRT-LM) |
+| Version | 1.1.0 |
+| Supported models | Gemma 4 E2B and E4B (LiteRT-LM, GPU or CPU); Gemma 4 E2B text on the Snapdragon NPU with the NPU pack; EmbeddingGemma 2 |
 | Client apps | Any app the user allows (local endpoint); apps signed with the same certificate (Binder) |
 | First client | [Venusta](https://github.com/mugilnimbus/Venusta) |
 
@@ -50,6 +55,8 @@ client.chat.completions.create(model="gemma-4-e2b-it", messages=[{"role": "user"
 | Path | Does |
 |---|---|
 | `GET /v1/models` | Lists installed models |
+| `POST /v1/responses` | OpenAI Responses API: native tool calls, `previous_response_id`, JSON-schema replies, streaming |
+| `DELETE /v1/responses/{id}` | Closes the chat that a response belongs to |
 | `POST /v1/chat/completions` | Chat, with streaming, image and audio parts |
 | `POST /v1/nimbus/sessions` | Opens a session that keeps its context on the phone |
 | `GET /v1/nimbus/status` | Ready state, backend and thermal state |
@@ -98,7 +105,7 @@ Peak runtime memory: 995 MB. Against the first baseline, the Finance first token
 | `bench/` | Benchmark app and script; see [bench/README.md](bench/README.md) |
 | `docs/` | Protocol, product intent, architecture and decisions |
 
-Requirements: JDK 17 and Android SDK Platform 35.
+Requirements: JDK 17 and Android SDK Platform 35. Get the code with `git clone https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime.git`.
 
 | Task | Command |
 |---|---|
@@ -106,6 +113,7 @@ Requirements: JDK 17 and Android SDK Platform 35.
 | Publish the contract to the `.packages` folder beside this repository | `./gradlew :ai-contract:publishReleasePublicationToNimbusContractRepository` |
 | Build the debug APK (Linux or macOS) | `./gradlew :ai-runtime:assembleDebug`, then `adb install -r ai-runtime/build/outputs/apk/debug/ai-runtime-debug.apk` |
 | Build the APK (Windows helper) | `scripts\build-apk.ps1 -NoVersionBump` |
+| Release | Set `versionName` in `ai-runtime/build.gradle.kts`, add its section to `CHANGELOG.md`, then push the tag `v<version>`. The release workflow builds the signed APK and creates the GitHub Release |
 
 Without `-NoVersionBump`, the helper advances the patch version and version code. It writes APKs to the ignored `var/dist/` folder. Set `NIMBUS_CONTRACT_REPOSITORY` to publish the contract to another local folder.
 
