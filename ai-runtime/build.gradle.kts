@@ -12,8 +12,8 @@ android {
         applicationId = "com.nimbus.ai.runtime"
         minSdk = 27
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.1.0"
+        versionCode = 29
+        versionName = "1.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

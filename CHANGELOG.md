@@ -2,6 +2,14 @@
 
 Each version lists what was added, changed, fixed and removed.
 
+## 1.1.1
+
+The first published release. It holds everything listed under 1.1.0 below: version 1.1.0 was tagged, but its release build failed, so it was never published.
+
+### Fixed
+
+- A release build on a clean machine refused the `guava-parent` 33.5.0-android file in dependency verification. Its checksum is now listed, checked against Maven Central.
+
 ## 1.1.0
 
 ### Added
