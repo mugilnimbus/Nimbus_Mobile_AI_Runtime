@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -59,6 +60,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -294,6 +296,7 @@ private fun ModelsScreen(state: RuntimeUiState, vm: RuntimeViewModel) {
 
 @Composable
 private fun ModelCard(model: InstalledModel, active: Boolean, vm: RuntimeViewModel) {
+    var confirmRemove by rememberSaveable(model.id) { mutableStateOf(false) }
     RuntimeCard {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
@@ -311,9 +314,25 @@ private fun ModelCard(model: InstalledModel, active: Boolean, vm: RuntimeViewMod
         Text("${model.license} · ${model.source}\nSHA-256 ${model.sha256.take(16)}…", style = MaterialTheme.typography.bodySmall, color = Aurora.colors.muted)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (role == null && !active) OutlinedButton(onClick = { vm.activate(model.id) }, modifier = Modifier.weight(1f)) { Text("Use this model") }
-            OutlinedButton(onClick = { vm.delete(model.id) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Delete, null, Modifier.size(18.dp)); Text(" Remove") }
+            OutlinedButton(onClick = { confirmRemove = true }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Delete, null, Modifier.size(18.dp)); Text(" Remove") }
         }
     }
+    if (confirmRemove) AlertDialog(
+        onDismissRequest = { confirmRemove = false },
+        icon = { Icon(Icons.Default.Delete, null) },
+        title = { Text("Remove ${model.name}?") },
+        text = {
+            Text(
+                "This deletes the model file from this phone and frees ${readableSize(model.bytes)}. " +
+                    (if (active) "Nimbus AI switches to another installed model. " else "") +
+                    "To use it again, you download it again."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { confirmRemove = false; vm.delete(model.id) }) { Text("Remove", color = RuntimeRed) }
+        },
+        dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Keep") } }
+    )
 }
 
 @Composable

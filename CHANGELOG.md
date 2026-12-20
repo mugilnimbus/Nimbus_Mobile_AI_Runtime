@@ -7,6 +7,8 @@ Each version lists what was added, changed, fixed and removed.
 ### Added
 
 - Nimbus AI lists again any catalog model whose file is already in its models folder, once the file's SHA-256 matches the catalog. Models moved back after a reinstall need no new download.
+- Remove asks before it deletes a model, and says how much space it frees.
+- The benchmark measures battery drain: model not loaded, model loaded and idle, and chat answers back to back.
 
 ## 1.1.2
 
