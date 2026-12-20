@@ -46,8 +46,12 @@ class RuntimeEngine(private val context: Context) : Closeable {
         var pinnedTurns: Int = 0,
         val completedRequestIds: ArrayDeque<String> = ArrayDeque(),
         /** Set when a user message fits only after the retained history is compacted. */
-        var compactBeforeNextRequest: Boolean = false
+        var compactBeforeNextRequest: Boolean = false,
     )
+
+    /** The model that answers every request now: the loaded model, or the default model. See [servingModel]. */
+    fun servingModel(store: RuntimeModelStore = RuntimeModelStore(context), installed: List<InstalledModel> = store.installed()): InstalledModel? =
+        servingModel(_metrics.value.loadedModelId, store.active(), installed)
 
     private val engineMutex = Mutex()
     private val sessionLock = Any()
@@ -95,17 +99,17 @@ class RuntimeEngine(private val context: Context) : Closeable {
      * Allowed only before the session's first message.
      */
     fun seedHistory(key: RuntimeSessionKey, turns: List<Pair<String, String>>) =
-        seedTurns(key, turns.map { (role, text) -> RuntimeHistoryMessage(role, text) }, pinned = false)
+        seedTurns(key, turns.map { (role, text) -> RuntimeHistoryMessage(role, text) }, pinnedTurns = 0)
 
     /**
      * Gives a new session its earlier turns, with tool calls and tool results. With [pinned],
      * compaction keeps these turns, so a client's background facts stay in the chat.
      */
-    internal fun seedTurns(key: RuntimeSessionKey, turns: List<RuntimeHistoryMessage>, pinned: Boolean) = synchronized(sessionLock) {
+    internal fun seedTurns(key: RuntimeSessionKey, turns: List<RuntimeHistoryMessage>, pinnedTurns: Int) = synchronized(sessionLock) {
         val record = sessions[key] ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session is not open")
         if (record.history.isNotEmpty() || record.messageCount > 0) throw RuntimeSessionException("SESSION_BUSY", "History can be set only before the first message")
         turns.forEach(record.history::addLast)
-        if (pinned) record.pinnedTurns = turns.size
+        record.pinnedTurns = pinnedTurns.coerceIn(0, turns.size)
         record.estimatedContextTokens += estimatedTokenCount(turns.sumOf { it.characters })
     }
 
@@ -126,6 +130,16 @@ class RuntimeEngine(private val context: Context) : Closeable {
 
     /** Open sessions per client name, for the Apps screen. */
     fun sessionsByClient(): Map<String, Int> = synchronized(sessionLock) { sessions.values.groupingBy { it.config.clientName }.eachCount() }
+
+    /** Every open app conversation with the model that answers it, and the engine when that model is loaded. */
+    fun openChats(): List<OpenChat> {
+        val serving = servingModel()
+        val metrics = _metrics.value
+        val engine = metrics.backend.takeIf { serving != null && metrics.loadedModelId == serving.id && it != "Not loaded" }
+        return synchronized(sessionLock) {
+            sessions.values.map { record -> OpenChat(record.config.clientName, serving?.name ?: "No model", engine) }
+        }
+    }
 
     fun openSessionCount(): Int = synchronized(sessionLock) { sessions.size }
 
@@ -158,14 +172,15 @@ class RuntimeEngine(private val context: Context) : Closeable {
                     sessions[key] ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session was closed")
                 }
                 val store = RuntimeModelStore(context)
-                val model = store.installed().firstOrNull { it.id == record.config.modelId }
-                    ?: throw RuntimeSessionException("MODEL_NOT_READY", "The session model is no longer installed")
+                val installed = store.installed()
+                val model = servingModel(store, installed)
+                    ?: throw RuntimeSessionException("MODEL_NOT_READY", "Choose a default model in Nimbus AI")
                 validateAttachments(model, record.config.capabilities, message.attachments)
                 update(RuntimePhase.LOADING, "Loading ${model.name}", model.name)
                 val profile = synchronized(sessionLock) {
                     sharedEngineProfile(
                         requesting = record.profile(),
-                        others = sessions.values.filter { it !== record && it.config.modelId == model.id }.map { it.profile() },
+                        others = sessions.values.filter { it !== record }.map { it.profile() },
                         loaded = liteRt.loadedProfile?.takeIf { liteRt.loadedModelId == model.id }
                     )
                 }
@@ -373,6 +388,47 @@ class RuntimeEngine(private val context: Context) : Closeable {
     }
 
     /** Runtime model/profile changes are safe only when every client explicitly closed its session. */
+    /**
+     * Loads [id] into memory, in place of any loaded model; from then on it answers every request.
+     * Only one model is ever in memory. Waits for a running answer to finish first. Open sessions
+     * keep their history and continue on this model. Idle unloading applies as for any load.
+     */
+    suspend fun load(id: String): InstalledModel = engineMutex.withLock {
+        val store = RuntimeModelStore(context)
+        val model = store.installed().firstOrNull { it.id == id && !it.isNpuPack && !it.isEmbedding }
+            ?: throw RuntimeSessionException("MODEL_NOT_READY", "That model is not installed")
+        closeEvicted()
+        releaseEngines()
+        val settings = RuntimeSettingsStore(context).load()
+        val pack = store.npuPackFor(model)
+        val npuGuard = NpuCrashGuard(context)
+        val useNpu = pack != null && runsOnNpu(settings.backend, packInstalled = true, npuCrashed = npuGuard.consumeCrashMark(), hasMedia = false, schemaExpressible = true)
+        val engine = if (useNpu) genieX else liteRt
+        val request = EngineRequest(
+            session = RuntimeSessionKey(-1, "load"), model = model, modelFile = store.fileFor(if (useNpu) pack!! else model),
+            profile = EngineProfile(setOf(ModelCapability.TEXT), settings.contextTokens, settings.maxImages, settings.enableMtp),
+            settings = settings, systemPrompt = "", tools = emptyList(), history = emptyList(), historyRevision = 0,
+            turn = RuntimeHistoryMessage(InferenceProtocol.ROLE_USER, ""), attachments = emptyList(), grammar = null
+        )
+        update(RuntimePhase.LOADING, "Loading ${model.name}", model.name)
+        if (useNpu) npuGuard.markAttempt()
+        try {
+            withContext(Dispatchers.Default) { engine.preload(request, events(model)) }
+        } catch (failure: Throwable) {
+            releaseEngines()
+            update(RuntimePhase.IDLE, "Could not load ${model.name}", model.name)
+            throw failure
+        } finally {
+            if (useNpu) npuGuard.clearAttempt()
+        }
+        update(RuntimePhase.IDLE, "${model.name} loaded", model.name)
+        scheduleIdleUnload(settings.idleUnloadMinutes)
+        model
+    }
+
+    /** Frees the loaded model now; the default model answers the next request. False while an answer runs. */
+    suspend fun unload(): Boolean = releaseEngineIfIdle("Unloaded by you")
+
     suspend fun releaseForReconfiguration(): Boolean = engineMutex.withLock {
         closeEvicted()
         if (hasOpenSessions()) return@withLock false
@@ -496,7 +552,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
     private fun events(model: InstalledModel) = object : EngineEvents {
         override fun log(message: String) = this@RuntimeEngine.log(message)
         override fun loaded(backend: String, milliseconds: Long, note: String) {
-            _metrics.value = _metrics.value.copy(backend = backend, activeModel = model.name, loadMilliseconds = milliseconds)
+            _metrics.value = _metrics.value.copy(backend = backend, activeModel = model.name, loadedModelId = model.id, loadMilliseconds = milliseconds)
                 .logged("${model.name} loaded on $backend${if (note.isNotBlank()) " $note" else ""}")
         }
     }
@@ -521,7 +577,10 @@ class RuntimeEngine(private val context: Context) : Closeable {
         return copy(log = (listOf("$stamp  $message") + log).take(30))
     }
 
-    private fun releaseEngines() = engines.forEach { it.release() }
+    private fun releaseEngines() {
+        engines.forEach { it.release() }
+        _metrics.value = _metrics.value.copy(loadedModelId = null)
+    }
 
     override fun close() {
         synchronized(sessionLock) { sessions.clear() }

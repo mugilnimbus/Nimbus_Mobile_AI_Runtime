@@ -103,6 +103,10 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
         chats.clear()
     }
 
+    override suspend fun preload(request: EngineRequest, events: EngineEvents) {
+        ensureEngine(request, events)
+    }
+
     override fun release() {
         forgetAll()
         engine?.close()

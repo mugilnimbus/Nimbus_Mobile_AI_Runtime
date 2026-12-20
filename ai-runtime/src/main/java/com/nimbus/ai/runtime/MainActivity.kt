@@ -150,11 +150,11 @@ private fun RuntimeApplication(vm: RuntimeViewModel = viewModel()) {
                 snackbarHost = {
                     SnackbarHost(snackbar, Modifier.padding(bottom = if (keyboardVisible) 0.dp else RuntimeNavigationContentPadding.calculateBottomPadding()))
                 },
-                topBar = { RuntimeHeader(tab, state.active, metrics) }
+                topBar = { RuntimeHeader(tab, state.serving, metrics) }
             ) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {
                     when (tab) {
-                        RuntimeTab.HOME -> HomeScreen(state, metrics, onChat = { tab = RuntimeTab.CHAT }, onModels = { tab = RuntimeTab.MODELS }, onApps = { tab = RuntimeTab.APPS })
+                        RuntimeTab.HOME -> HomeScreen(state, metrics, onChat = { tab = RuntimeTab.CHAT }, onModels = { tab = RuntimeTab.MODELS }, onApps = { tab = RuntimeTab.APPS }, onLoad = vm::load, onUnload = { vm.unload() })
                         RuntimeTab.CHAT -> ChatScreen(state, vm, navigationVisible = !keyboardVisible, onModels = { tab = RuntimeTab.MODELS })
                         RuntimeTab.MODELS -> ModelsScreen(state, vm)
                         RuntimeTab.APPS -> AppsScreen()
@@ -182,7 +182,7 @@ private fun RuntimeHeader(tab: RuntimeTab, active: InstalledModel?, metrics: Run
         Column(Modifier.weight(1f)) {
             Text(if (tab == RuntimeTab.HOME) "Nimbus AI" else tab.label, color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                active?.name ?: "No active model",
+                active?.name ?: "No model chosen",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
@@ -268,6 +268,7 @@ private fun RuntimeDock(selected: RuntimeTab, backdrop: BackdropState, onSelect:
 @Composable
 private fun ModelsScreen(state: RuntimeUiState, vm: RuntimeViewModel) {
     val importModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importModel) }
+    val metrics by vm.metrics.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = RuntimeNavigationContentPadding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "model-storage") {
             RuntimeHeroCard {
@@ -286,8 +287,20 @@ private fun ModelsScreen(state: RuntimeUiState, vm: RuntimeViewModel) {
                 }
             }
         }
-        if (state.installed.isNotEmpty()) item(key = "installed-heading") { SectionLabel("Installed models", "Select which model Chat and trusted apps use") }
-        items(state.installed, key = { modelListKey("installed", it.id) }) { model -> ModelCard(model, state.active?.id == model.id, vm) }
+        if (state.installed.isNotEmpty()) item(key = "installed-heading") {
+            SectionLabel("Installed models", "One model is in memory at a time and answers every app. With none loaded, the default model answers.")
+        }
+        items(modelListOrder(state.installed, state.serving?.id), key = { modelListKey("installed", it.id) }) { model ->
+            ModelCard(
+                model = model,
+                isDefault = state.active?.id == model.id,
+                isLoaded = state.loadedId == model.id,
+                backend = metrics.backend,
+                busy = state.loading || metrics.phase == RuntimePhase.GENERATING || metrics.phase == RuntimePhase.LOADING,
+                packIdleReason = model.takeIf { it.isNpuPack }?.let { npuPackIdleReason(it, state.serving, state.settings.backend) },
+                vm = vm
+            )
+        }
         item(key = "catalog-heading") { SectionLabel("Download models", "Downloads continue through Android when you leave this page") }
         items(publicModels, key = { modelListKey("catalog", it.id) }) { model -> CatalogModelCard(model, state, vm) }
         item(key = "model-bottom-space") { Spacer(Modifier.height(24.dp)) }
@@ -295,7 +308,15 @@ private fun ModelsScreen(state: RuntimeUiState, vm: RuntimeViewModel) {
 }
 
 @Composable
-private fun ModelCard(model: InstalledModel, active: Boolean, vm: RuntimeViewModel) {
+private fun ModelCard(
+    model: InstalledModel,
+    isDefault: Boolean,
+    isLoaded: Boolean,
+    backend: String,
+    busy: Boolean,
+    packIdleReason: String?,
+    vm: RuntimeViewModel
+) {
     var confirmRemove by rememberSaveable(model.id) { mutableStateOf(false) }
     RuntimeCard {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -303,7 +324,14 @@ private fun ModelCard(model: InstalledModel, active: Boolean, vm: RuntimeViewMod
                 Text(model.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("${readableSize(model.bytes)} · ${model.capabilities.joinToString { it.name.lowercase() }}", style = MaterialTheme.typography.bodyMedium, color = Aurora.colors.muted)
             }
-            if (active) StatusMark("In use", RuntimeGreen)
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                when {
+                    isLoaded -> StatusMark("Loaded · $backend", RuntimeGreen)
+                    model.isNpuPack && packIdleReason == null -> StatusMark("In use", RuntimeGreen)
+                    model.isNpuPack -> StatusMark("Not in use", Aurora.colors.muted)
+                }
+                if (isDefault) StatusMark("Default", MaterialTheme.colorScheme.primary)
+            }
         }
         val role = when {
             model.isEmbedding -> "Used by apps for search (/v1/embeddings)"
@@ -311,11 +339,14 @@ private fun ModelCard(model: InstalledModel, active: Boolean, vm: RuntimeViewMod
             else -> null
         }
         role?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        packIdleReason?.let { Text("Not used now: $it.", style = MaterialTheme.typography.bodyMedium, color = Aurora.colors.muted) }
         Text("${model.license} · ${model.source}\nSHA-256 ${model.sha256.take(16)}…", style = MaterialTheme.typography.bodySmall, color = Aurora.colors.muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (role == null && !active) OutlinedButton(onClick = { vm.activate(model.id) }, modifier = Modifier.weight(1f)) { Text("Use this model") }
-            OutlinedButton(onClick = { confirmRemove = true }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Delete, null, Modifier.size(18.dp)); Text(" Remove") }
+        if (role == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (isLoaded) OutlinedButton(onClick = { vm.unload() }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Unload") }
+            else OutlinedButton(onClick = { vm.load(model.id) }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Load") }
+            if (!isDefault) OutlinedButton(onClick = { vm.activate(model.id) }, modifier = Modifier.weight(1f)) { Text("Set as default") }
         }
+        TextButton(onClick = { confirmRemove = true }, enabled = !isLoaded) { Icon(Icons.Default.Delete, null, Modifier.size(18.dp)); Text(" Remove") }
     }
     if (confirmRemove) AlertDialog(
         onDismissRequest = { confirmRemove = false },
@@ -324,7 +355,7 @@ private fun ModelCard(model: InstalledModel, active: Boolean, vm: RuntimeViewMod
         text = {
             Text(
                 "This deletes the model file from this phone and frees ${readableSize(model.bytes)}. " +
-                    (if (active) "Nimbus AI switches to another installed model. " else "") +
+                    (if (isDefault) "Another installed model becomes the default. " else "") +
                     "To use it again, you download it again."
             )
         },

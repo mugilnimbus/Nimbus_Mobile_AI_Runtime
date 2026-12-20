@@ -180,9 +180,12 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
             .put("usage", JSONObject().put("prompt_tokens", result.estimatedTokens).put("total_tokens", result.estimatedTokens)))
     }
 
+    /** The one chat model that answers now, and any embedding model. Apps cannot choose between them. */
     private fun models(): JSONObject {
         val store = RuntimeModelStore(context)
-        return JSONObject().put("object", "list").put("data", JSONArray(store.installed().map { model ->
+        val installed = store.installed()
+        val listed = listOfNotNull(engine.servingModel(store, installed)) + installed.filter { it.isEmbedding }
+        return JSONObject().put("object", "list").put("data", JSONArray(listed.map { model ->
             JSONObject().put("id", model.id).put("object", "model").put("owned_by", "nimbus-runtime")
                 .put("capabilities", JSONArray(model.capabilities.map { it.name.lowercase() }))
         }))
@@ -190,8 +193,7 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
 
     /** Shows only this app's own sessions, not other apps' activity. */
     private fun status(grant: EndpointGrant): JSONObject = engine.metrics.value.let { metrics ->
-        JSONObject().put("phase", metrics.phase.name).put("backend", metrics.backend).put("model", metrics.activeModel ?: JSONObject.NULL)
-            .put("openSessions", engine.openSessionCount(grant.uid))
+        servingStatus(context).put("phase", metrics.phase.name).put("openSessions", engine.openSessionCount(grant.uid))
     }
 
     /** Stateless chat: a temporary session holds the earlier turns and is closed after the answer. */
@@ -279,7 +281,6 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         .put(InferenceProtocol.FIELD_SYSTEM_PROMPT, system?.takeIf { it.isNotBlank() } ?: DEFAULT_SYSTEM_PROMPT)
         .put(InferenceProtocol.FIELD_CAPABILITIES, JSONArray(capabilities.map { it.name }))
         .apply {
-            body.optString("model").takeIf { it.isNotBlank() }?.let { put(InferenceProtocol.FIELD_MODEL_ID, it) }
             (body.opt("max_completion_tokens") ?: body.opt("max_tokens"))?.let { put(InferenceProtocol.FIELD_MAX_OUTPUT_TOKENS, (it as? Number)?.toInt() ?: 0) }
             if (body.has("temperature")) put(InferenceProtocol.FIELD_TEMPERATURE, body.optDouble("temperature"))
             if (body.has("top_p")) put(InferenceProtocol.FIELD_TOP_P, body.optDouble("top_p"))

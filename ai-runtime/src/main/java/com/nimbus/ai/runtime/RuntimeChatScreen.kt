@@ -83,7 +83,7 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationV
     val partialBucket = state.partialText.length / 160
 
     fun submit() {
-        if (prompt.isNotBlank() && state.active != null && !state.generating) {
+        if (prompt.isNotBlank() && state.serving != null && !state.generating) {
             vm.send(prompt)
             prompt = ""
         }
@@ -102,7 +102,7 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationV
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (state.active == null) {
+            if (state.serving == null) {
                 item(key = "no-model") {
                     RuntimeHeroCard {
                         Text("Choose a model to start", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -119,8 +119,8 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationV
                         }
                         Text("Prompts and attachments stay on this phone. Answers can still be inaccurate, so verify important information.", color = Aurora.colors.muted)
                         Text(
-                            if (state.active.capabilities == setOf(ModelCapability.TEXT)) "${state.active.name} is text-only. Choose a vision/audio model to attach media."
-                            else "This model accepts ${state.active.capabilities.joinToString { it.name.lowercase() }} input.",
+                            if (state.serving.capabilities == setOf(ModelCapability.TEXT)) "${state.serving.name} is text-only. Choose a vision/audio model to attach media."
+                            else "This model accepts ${state.serving.capabilities.joinToString { it.name.lowercase() }} input.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -328,7 +328,7 @@ private fun ChatComposer(
     onSubmit: () -> Unit,
     onStop: () -> Unit
 ) {
-    val capabilities = state.active?.capabilities.orEmpty()
+    val capabilities = state.serving?.capabilities.orEmpty()
     var attachmentMenuOpen by remember { mutableStateOf(false) }
     Column(
         Modifier
@@ -394,8 +394,8 @@ private fun ChatComposer(
                         value = prompt,
                         onValueChange = onPrompt,
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text(if (state.active == null) "Choose a model first" else "Message ${state.active.name}") },
-                        enabled = state.active != null && !state.generating,
+                        placeholder = { Text(if (state.serving == null) "Choose a model first" else "Message ${state.serving.name}") },
+                        enabled = state.serving != null && !state.generating,
                         minLines = 1,
                         maxLines = 4,
                         shape = RoundedCornerShape(22.dp),
@@ -410,7 +410,7 @@ private fun ChatComposer(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { onSubmit() })
                     )
-                    val canSend = state.generating || (state.active != null && prompt.isNotBlank())
+                    val canSend = state.generating || (state.serving != null && prompt.isNotBlank())
                     Surface(
                         onClick = if (state.generating) onStop else onSubmit,
                         enabled = canSend,

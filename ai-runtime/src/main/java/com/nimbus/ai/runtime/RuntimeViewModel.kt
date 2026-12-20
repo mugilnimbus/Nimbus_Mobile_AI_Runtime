@@ -12,6 +12,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -20,7 +22,12 @@ import java.util.UUID
 
 data class RuntimeUiState(
     val installed: List<InstalledModel> = emptyList(),
+    /** The default model: it answers whenever no model is loaded. */
     val active: InstalledModel? = null,
+    /** The model in memory, or null. Only one model is ever loaded. */
+    val loadedId: String? = null,
+    /** True while a Load button is loading a model. */
+    val loading: Boolean = false,
     val download: DownloadState? = null,
     val settings: RuntimeSettings = RuntimeSettings(),
     val messages: List<ChatMessage> = emptyList(),
@@ -30,7 +37,10 @@ data class RuntimeUiState(
     val working: Boolean = false,
     val notice: String? = null,
     val freeBytes: Long = 0
-)
+) {
+    /** The model that answers every request now: the loaded model, or the default model. */
+    val serving: InstalledModel? = servingModel(loadedId, active, installed)
+}
 
 class RuntimeViewModel(application: Application) : AndroidViewModel(application) {
     private val store = RuntimeModelStore(application)
@@ -46,6 +56,9 @@ class RuntimeViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         refresh()
+        viewModelScope.launch {
+            coordinator.engine.metrics.map { it.loadedModelId }.distinctUntilChanged().collect { _state.value = _state.value.copy(loadedId = it) }
+        }
         viewModelScope.launch { pollDownloads() }
         // Model files moved back after a reinstall are listed again once their checksums match.
         viewModelScope.launch {
@@ -70,13 +83,28 @@ class RuntimeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun cancelDownload() { if (store.cancelDownload()) { refresh(); notice("Model download cancelled") } }
-    fun activate(id: String) = viewModelScope.launch {
-        closeChatSession()
-        if (!coordinator.engine.releaseForReconfiguration()) {
-            notice("Close connected application sessions before changing the active model")
-            return@launch
-        }
-        runCatching { store.activate(id) }.onSuccess { refresh(); notice("${it.name} is active") }.onFailure { notice(it.message) }
+    /** Makes [id] the default model. A loaded model keeps answering until it is unloaded. */
+    fun activate(id: String) {
+        runCatching { store.activate(id) }.onSuccess { model ->
+            refresh()
+            val loaded = _state.value.installed.firstOrNull { it.id == _state.value.loadedId }
+            notice(if (loaded != null && loaded.id != model.id) "${model.name} is the default. ${loaded.name} answers until you unload it" else "${model.name} is the default")
+        }.onFailure { notice(it.message) }
+    }
+
+    /** Loads [id] in place of any loaded model; it answers every request until it is unloaded. */
+    fun load(id: String) = viewModelScope.launch {
+        _state.value = _state.value.copy(loading = true)
+        runCatching { coordinator.engine.load(id) }
+            .onSuccess { notice("${it.name} is loaded and answers every request") }
+            .onFailure { notice(it.message ?: "The model could not be loaded") }
+        _state.value = _state.value.copy(loading = false)
+    }
+
+    /** Frees the loaded model; the default model answers the next request. */
+    fun unload() = viewModelScope.launch {
+        if (coordinator.engine.unload()) notice("Unloaded. ${_state.value.active?.name ?: "The default model"} answers the next request")
+        else notice("Wait for the answer being written, then unload")
     }
 
     fun delete(id: String) = viewModelScope.launch {
@@ -117,7 +145,7 @@ class RuntimeViewModel(application: Application) : AndroidViewModel(application)
     fun send(prompt: String) {
         if (_state.value.generating) return
         val snapshot = _state.value
-        if (snapshot.active == null) { notice("Install and activate a model first"); return }
+        val serving = snapshot.serving ?: run { notice("Choose a default model first"); return }
         val generation = UUID.randomUUID().toString()
         val sessionId = chatSessionId ?: UUID.randomUUID().toString().also { chatSessionId = it }
         val user = ChatMessage(UUID.randomUUID().toString(), true, prompt.trim(), snapshot.attachments)
@@ -129,8 +157,7 @@ class RuntimeViewModel(application: Application) : AndroidViewModel(application)
                     RuntimeSessionConfig(
                         key = RuntimeSessionKey(chatOwnerUid, sessionId),
                         clientName = "Nimbus AI Chat",
-                        modelId = snapshot.active.id,
-                        capabilities = snapshot.active.capabilities,
+                        capabilities = serving.capabilities,
                         systemPrompt = snapshot.settings.systemPrompt,
                         contextLimit = snapshot.settings.contextTokens,
                         settings = snapshot.settings

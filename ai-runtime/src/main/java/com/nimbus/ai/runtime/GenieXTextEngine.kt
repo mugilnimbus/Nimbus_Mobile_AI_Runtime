@@ -100,6 +100,10 @@ internal class GenieXTextEngine(private val context: Context, private val draftF
     /** The NPU keeps no state per session: its KV cache follows whatever chat comes next. */
     override fun forget(session: RuntimeSessionKey) = Unit
 
+    override suspend fun preload(request: EngineRequest, events: EngineEvents) {
+        ensure(request, events)
+    }
+
     override fun release() {
         runCatching { llm?.close() }
         llm = null

@@ -58,7 +58,7 @@ class InferenceService : Service() {
         override fun getStatusJson(): String {
             val store = RuntimeModelStore(applicationContext)
             val installed = store.installed()
-            val model = store.active()
+            val model = runtimeEngine.servingModel(store, installed)
             return JSONObject(
                 runtimeEngine.metrics.value.toJson(
                     version = BuildConfig.VERSION_NAME,
@@ -70,6 +70,7 @@ class InferenceService : Service() {
             )
                 .put(InferenceProtocol.FIELD_OPEN_SESSIONS, runtimeEngine.openSessionCount())
                 .put("installedModels", JSONArray(installed.map { it.name }))
+                .let { status -> servingStatus(applicationContext).let { serving -> serving.keys().forEach { status.put(it, serving.get(it)) }; status } }
                 .toString()
         }
 
@@ -315,6 +316,28 @@ private const val MIN_SESSION_CONTEXT_TOKENS = 512
 private fun IInferenceCallback.safeEvent(payload: JSONObject) = runCatching { onEvent(payload.toString()) }.let { Unit }
 
 /** Validates a session request and builds its configuration. Shared by the Binder and HTTP endpoints. */
+/**
+ * Which model answers requests now, for any app: its id, name and capabilities, whether it is in
+ * memory or loads on the next request, on which engine, and the context sizes. Apps cannot change it.
+ */
+internal fun servingStatus(context: android.content.Context): JSONObject {
+    val engine = RuntimeCoordinator.get(context).engine
+    val store = RuntimeModelStore(context)
+    val model = engine.servingModel(store)
+    val metrics = engine.metrics.value
+    val loaded = model != null && metrics.loadedModelId == model.id
+    return JSONObject()
+        .put("available", model != null)
+        .put("modelId", model?.id ?: JSONObject.NULL)
+        .put("model", model?.name ?: JSONObject.NULL)
+        .put("loaded", loaded)
+        .put("backend", if (loaded) metrics.backend else "Not loaded")
+        .put("isDefaultModel", model != null && model.id == store.active()?.id)
+        .put("capabilities", JSONArray(model?.capabilities.orEmpty().map { it.name.lowercase() }))
+        .put("contextTokens", RuntimeSettingsStore(context).load().contextTokens)
+        .put("contextWindow", model?.contextWindow ?: 0)
+}
+
 internal fun buildSessionConfig(context: android.content.Context, ownerUid: Int, input: JSONObject): RuntimeSessionConfig {
     val sessionId = input.optString(InferenceProtocol.FIELD_SESSION_ID).ifBlank { UUID.randomUUID().toString() }
     requireUuid(sessionId, "sessionId")
@@ -328,14 +351,10 @@ internal fun buildSessionConfig(context: android.content.Context, ownerUid: Int,
     }
     val defaults = RuntimeSettingsStore(context).load()
     val modelStore = RuntimeModelStore(context)
-    val requestedModelId = input.optString(InferenceProtocol.FIELD_MODEL_ID).trim()
-    val selectedModel = if (requestedModelId.isBlank()) {
-        modelStore.active()
-            ?: throw RuntimeSessionException("MODEL_NOT_READY", "Install and activate a model first")
-    } else {
-        modelStore.installed().firstOrNull { it.id == requestedModelId }
-            ?: throw RuntimeSessionException("MODEL_NOT_READY", "The requested model is not installed")
-    }
+    // Apps never choose the model: a model id in the request is ignored, and the model loaded in
+    // Nimbus AI, or the default model, answers. Status tells the app which one that is.
+    val selectedModel = RuntimeCoordinator.get(context).engine.servingModel(modelStore)
+        ?: throw RuntimeSessionException("MODEL_NOT_READY", "Choose a default model in Nimbus AI first")
     val requestedCapabilities = input.optJSONArray(InferenceProtocol.FIELD_CAPABILITIES)?.let { values ->
         buildSet {
             repeat(values.length()) { index ->
@@ -384,7 +403,6 @@ internal fun buildSessionConfig(context: android.content.Context, ownerUid: Int,
     return RuntimeSessionConfig(
         key = RuntimeSessionKey(ownerUid, sessionId),
         clientName = clientName,
-        modelId = selectedModel.id,
         capabilities = capabilities,
         systemPrompt = systemPrompt,
         contextLimit = contextLimit,

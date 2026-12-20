@@ -56,7 +56,7 @@ The runtime serves any app on the phone through one API. That API is the same AP
 
 | Method and path | Purpose | Compatible with |
 |---|---|---|
-| `GET /v1/models` | Installed models and their capabilities | OpenAI |
+| `GET /v1/models` | The chat model that answers now, and the embedding model | OpenAI |
 | `POST /v1/responses` | Chat with native tool calls, `previous_response_id`, `text.format` JSON schema, image parts and streaming with server-sent events (SSE) | OpenAI Responses |
 | `DELETE /v1/responses/{id}` | Close the chat of its newest response | OpenAI Responses |
 | `POST /v1/chat/completions` | Chat, streaming with server-sent events (SSE), tool calls, image and audio content parts | OpenAI |
@@ -64,7 +64,7 @@ The runtime serves any app on the phone through one API. That API is the same AP
 | `POST /v1/nimbus/sessions` | Open a session that keeps its context on the device, so later turns skip re-reading the history | Nimbus |
 | `POST /v1/nimbus/sessions/{id}/messages` | Send one turn to a session (streaming) | Nimbus |
 | `DELETE /v1/nimbus/sessions/{id}` | Close a session | Nimbus |
-| `GET /v1/nimbus/status` | Ready state, backend, queue length, thermal state | Nimbus |
+| `GET /v1/nimbus/status` | The model that answers, whether it is loaded, its backend and context sizes | Nimbus |
 | Planned: `POST /v1/nimbus/collections/...` | On-device vector store for RAG: add, search, delete documents | Nimbus |
 
 Responses API rules:
@@ -125,7 +125,7 @@ Errors use the OpenAI error shape: `{"error": {"type", "code", "message"}}`. HTT
 | Future need | How it fits |
 |---|---|
 | Personal RAG app | `/v1/embeddings` plus the planned collections API, all on the device |
-| Several models (small fast, larger smart) | `model` field in each request; `/v1/models` lists them |
+| Several models (small fast, larger smart) | The person loads one in Nimbus AI; apps never choose, and the `model` field is ignored |
 | Hybrid routing | Planned: the runtime forwards a request to the user's private server when the phone is hot or the model is too small, with the same API |
 | Apps on other platforms (Flutter, React Native, web views in apps) | They use plain HTTP and an OpenAI client |
 

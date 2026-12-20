@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -55,14 +56,15 @@ import kotlinx.coroutines.launch
 
 /** Home answers one question: is the runtime ready, and what does it cost this phone? */
 @Composable
-internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: () -> Unit, onModels: () -> Unit, onApps: () -> Unit) {
+internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: () -> Unit, onModels: () -> Unit, onApps: () -> Unit, onLoad: (String) -> Unit, onUnload: () -> Unit) {
     val context = LocalContext.current
     val engine = remember { RuntimeCoordinator.get(context).engine }
     val scope = rememberCoroutineScope()
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(3_000); tick++ } }
     val device = remember(tick, metrics) { deviceReading(context) }
-    val openSessions = remember(tick, metrics) { engine.openSessionCount() }
+    val openChats = remember(tick, metrics) { engine.openChats() }
+    val openSessions = openChats.size
     val gpuGuard = remember(tick) { GpuCrashGuard(context) }
     val npuGuard = remember(tick) { NpuCrashGuard(context) }
     var showDetails by rememberSaveable { mutableStateOf(false) }
@@ -83,9 +85,19 @@ internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: 
                     GlanceNumber("Apps", openSessions.toString(), "Conversations that apps have open now", Modifier.weight(1f))
                     GlanceNumber("Phone", device.temperatureText, "Battery temperature; the runtime slows down or pauses when the phone is hot", Modifier.weight(1f))
                 }
+                openChats.forEach { chat -> ChatLine(chat) }
+                val serving = state.serving
                 when {
-                    state.active == null -> GradientButton("Choose a model", onClick = onModels, modifier = Modifier.fillMaxWidth())
-                    else -> GradientButton("Open chat", onClick = onChat, modifier = Modifier.fillMaxWidth())
+                    serving == null -> GradientButton("Choose a model", onClick = onModels, modifier = Modifier.fillMaxWidth())
+                    else -> {
+                        GradientButton("Open chat", onClick = onChat, modifier = Modifier.fillMaxWidth())
+                        val busy = state.loading || metrics.phase == RuntimePhase.GENERATING || metrics.phase == RuntimePhase.LOADING
+                        if (state.loadedId == serving.id) {
+                            OutlinedButton(onClick = onUnload, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Unload ${serving.name}") }
+                        } else {
+                            OutlinedButton(onClick = { onLoad(serving.id) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Load ${serving.name} now") }
+                        }
+                    }
                 }
             }
         }
@@ -170,6 +182,7 @@ internal fun AppsScreen() {
     LaunchedEffect(Unit) { while (true) { delay(3_000); tick++ } }
     val grants = remember(tick) { store.grants() }
     val sessions = remember(tick) { engine.sessionsByClient() }
+    val openChats = remember(tick) { engine.openChats() }
     var endpointOn by remember(tick) { mutableStateOf(EndpointService.enabled(context) && EndpointService.running) }
     val notificationsAllowed = remember(tick) {
         Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -232,7 +245,7 @@ internal fun AppsScreen() {
         item(key = "connected") {
             RuntimeCard {
                 if (sessions.isEmpty()) Text("No open conversations", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                sessions.forEach { (name, count) -> MetricLine(name, "$count open") }
+                openChats.forEach { chat -> ChatLine(chat) }
                 Text(
                     "Nimbus apps signed with the same key, such as Finance, use the built-in connection and need no token.",
                     style = MaterialTheme.typography.bodySmall,
@@ -302,6 +315,18 @@ private fun GlanceNumber(label: String, value: String, meaning: String, modifier
     }
 }
 
+/** "Gemma 4 E4B · GPU", or the model alone before its first answer on that model. */
+internal fun OpenChat.label() = listOfNotNull(modelName, engine).joinToString(" · ")
+
+/** One open app chat: the app's name on one line, then its model and engine, which may wrap. */
+@Composable
+private fun ChatLine(chat: OpenChat) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(chat.clientName, color = Aurora.colors.muted, maxLines = 1, softWrap = false)
+        Text(chat.label(), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+    }
+}
+
 @Composable
 private fun MetricLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -336,18 +361,18 @@ private fun deviceReading(context: android.content.Context): DeviceReading {
 }
 
 private fun statusHeadline(state: RuntimeUiState, metrics: RuntimeMetrics, device: DeviceReading): String = when {
-    state.active == null -> "No model yet"
+    state.serving == null -> "No model yet"
     device.thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> "Paused: phone too hot"
     metrics.phase == RuntimePhase.GENERATING -> "Answering"
     metrics.phase == RuntimePhase.LOADING -> "Loading the model"
     metrics.phase == RuntimePhase.ERROR -> "Needs attention"
-    metrics.backend == "Not loaded" -> "Ready"
-    else -> "Ready on ${metrics.backend}"
+    state.loadedId == null -> "Ready · nothing loaded"
+    else -> "Loaded on ${metrics.backend}"
 }
 
 private fun statusDetail(state: RuntimeUiState, metrics: RuntimeMetrics, device: DeviceReading): String = when {
-    state.active == null -> "Download or import a model to start."
+    state.serving == null -> "Download or import a model to start."
     device.thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> "New requests wait until the phone cools down."
-    metrics.backend == "Not loaded" -> "${state.active.name} · loads on the first request, in about 5 seconds"
-    else -> "${state.active.name} · answers start in under a second"
+    state.loadedId == null -> "${state.serving.name}, the default model, loads on the next request"
+    else -> "${state.serving.name} is in memory and answers every request"
 }

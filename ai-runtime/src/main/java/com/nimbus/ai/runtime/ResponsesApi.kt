@@ -58,7 +58,10 @@ internal class ResponsesApi(private val context: Context, private val engine: Ru
                     .copy(tools = parseTools(body.optJSONArray("tools")))
                 engine.openSession(config)
                 opened = key
-                engine.seedTurns(key, historyOf(earlier.filterNot { it is Item.Message && (it.role == "system" || it.role == "developer") }), pinned = true)
+                val history = historyOf(earlier.filterNot { it is Item.Message && (it.role == "system" || it.role == "developer") })
+                // Only the opening user messages (the app's background facts) are pinned; an earlier chat the app
+                // carried over from another engine may be compacted like any other history when the context fills.
+                engine.seedTurns(key, history, pinnedTurns = openingTurns(history))
             }
             if (fresh.isEmpty()) throw invalid("missing_input", "input must end with a user message or function_call_output items")
             if (fresh.size > 1) engine.appendTurns(key, fresh.dropLast(1).map { sessionMessage(it, grant, files) })
@@ -113,7 +116,7 @@ internal class ResponsesApi(private val context: Context, private val engine: Ru
                 .put("input_tokens_details", JSONObject().put("cached_tokens", result.cachedPromptTokens))
                 .put("output_tokens", result.outputTokens)
                 .put("total_tokens", result.promptTokens + result.outputTokens))
-            .put("nimbus", JSONObject().put("backend", result.backend).put("context_tokens", result.estimatedContextTokens)
+            .put("nimbus", JSONObject().put("backend", result.backend).put("model_name", result.modelName).put("context_tokens", result.estimatedContextTokens)
                 .put("context_limit", result.contextLimit).put("generation_ms", result.generationMilliseconds))
         if (stream) {
             for (index in 0 until output.length()) {
@@ -217,7 +220,6 @@ internal class ResponsesApi(private val context: Context, private val engine: Ru
         .put(InferenceProtocol.FIELD_SYSTEM_PROMPT, instructions.ifBlank { DEFAULT_INSTRUCTIONS })
         .put(InferenceProtocol.FIELD_CAPABILITIES, JSONArray(capabilities.map { it.name }))
         .apply {
-            body.optString("model").takeIf { it.isNotBlank() }?.let { put(InferenceProtocol.FIELD_MODEL_ID, it) }
             if (body.has("max_output_tokens")) put(InferenceProtocol.FIELD_MAX_OUTPUT_TOKENS, body.optInt("max_output_tokens"))
             if (body.has("temperature")) put(InferenceProtocol.FIELD_TEMPERATURE, body.optDouble("temperature"))
             if (body.has("top_p")) put(InferenceProtocol.FIELD_TOP_P, body.optDouble("top_p"))
@@ -240,3 +242,6 @@ internal class ResponsesApi(private val context: Context, private val engine: Ru
 
 /** A function name the model and the Responses API both accept. */
 internal fun validToolName(name: String): Boolean = name.matches(Regex("[A-Za-z0-9_-]{1,64}"))
+
+/** The leading user turns of a seeded history: the background a client opens every chat with. */
+internal fun openingTurns(history: List<RuntimeHistoryMessage>): Int = history.takeWhile { it.role == "user" }.size

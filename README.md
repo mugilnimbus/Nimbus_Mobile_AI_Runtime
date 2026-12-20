@@ -52,14 +52,24 @@ client = OpenAI(base_url="http://127.0.0.1:8765/v1", api_key="nrt_...")
 client.chat.completions.create(model="gemma-4-e2b-it", messages=[{"role": "user", "content": "Hello"}])
 ```
 
+Apps never choose the model. Nimbus AI ignores the `model` field and answers with the model you chose:
+
+| You do in the Models tab | Which model answers apps |
+|---|---|
+| Nothing loaded | The **Default** model; it loads on the next request |
+| **Load** a model | That model, until you unload it or it unloads after the idle time in Settings |
+| **Unload** | The default model again |
+
+Only one model is in memory at a time. An app reads which model answers, and whether it is loaded, from `GET /v1/nimbus/status`.
+
 | Path | Does |
 |---|---|
-| `GET /v1/models` | Lists installed models |
+| `GET /v1/models` | Lists the model that answers now, and the embedding model |
 | `POST /v1/responses` | OpenAI Responses API: native tool calls, `previous_response_id`, JSON-schema replies, streaming |
 | `DELETE /v1/responses/{id}` | Closes the chat that a response belongs to |
 | `POST /v1/chat/completions` | Chat, with streaming, image and audio parts |
 | `POST /v1/nimbus/sessions` | Opens a session that keeps its context on the phone |
-| `GET /v1/nimbus/status` | Ready state, backend and thermal state |
+| `GET /v1/nimbus/status` | The model that answers: `modelId`, `model`, `loaded`, `backend`, `isDefaultModel`, `capabilities`, `contextTokens`, `contextWindow` |
 | `POST /v1/embeddings` | Text embeddings for search and RAG; install EmbeddingGemma 2 in the Models tab first |
 
 For search, embed documents with the prefix `title: none | text: ` and queries with `task: search result | query: `, as the EmbeddingGemma model card recommends. Vectors are normalized, so the dot product is the cosine similarity. `dimensions` may be 128, 256, 512 or 768.

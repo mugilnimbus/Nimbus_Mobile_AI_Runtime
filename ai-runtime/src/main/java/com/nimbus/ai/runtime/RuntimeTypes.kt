@@ -167,6 +167,8 @@ data class RuntimeMetrics(
     val phase: RuntimePhase = RuntimePhase.IDLE,
     val backend: String = "Not loaded",
     val activeModel: String? = null,
+    /** The model in memory, or null when none is loaded and the default model answers next. */
+    val loadedModelId: String? = null,
     val currentTask: String = "Waiting",
     val loadMilliseconds: Long = 0,
     val generationMilliseconds: Long = 0,
@@ -206,7 +208,6 @@ data class RuntimeSessionKey(val ownerUid: Int, val sessionId: String)
 data class RuntimeSessionConfig(
     val key: RuntimeSessionKey,
     val clientName: String,
-    val modelId: String,
     val capabilities: Set<ModelCapability>,
     val systemPrompt: String,
     val contextLimit: Int,
@@ -342,6 +343,40 @@ fun runtimeBackendOrder(backend: RuntimeBackend, capabilities: Set<ModelCapabili
  */
 fun runsOnNpu(choice: RuntimeBackend, packInstalled: Boolean, npuCrashed: Boolean, hasMedia: Boolean, schemaExpressible: Boolean): Boolean =
     (choice == RuntimeBackend.AUTO || choice == RuntimeBackend.NPU) && packInstalled && !npuCrashed && !hasMedia && schemaExpressible
+
+/**
+ * The model that answers every request: the loaded model, or the default model when none is
+ * loaded. Apps never choose a model; the person chooses in Nimbus AI.
+ */
+fun servingModel(loadedId: String?, default: InstalledModel?, installed: List<InstalledModel>): InstalledModel? =
+    installed.firstOrNull { it.id == loadedId && !it.isNpuPack && !it.isEmbedding }
+        ?: default?.takeIf { chosen -> installed.any { it.id == chosen.id } }
+
+/** Models in the order the Models screen lists them: the model that answers, its NPU pack, other chat models, then the rest. */
+fun modelListOrder(installed: List<InstalledModel>, servingId: String?): List<InstalledModel> =
+    installed.sortedBy { model ->
+        when {
+            model.id == servingId -> 0
+            model.isNpuPack && model.accelerates == servingId -> 1
+            !model.isNpuPack && !model.isEmbedding -> 2
+            model.isNpuPack -> 3
+            else -> 4
+        }
+    }
+
+/**
+ * Why an NPU pack is or is not used right now, for its card. Null when it runs the model in use;
+ * otherwise the reason, naming the model in use or the engine setting.
+ */
+fun npuPackIdleReason(pack: InstalledModel, serving: InstalledModel?, backend: RuntimeBackend): String? = when {
+    serving == null -> "No model is in use"
+    pack.accelerates != serving.id -> "${serving.name} is in use, and this pack runs only its own model"
+    backend == RuntimeBackend.GPU || backend == RuntimeBackend.CPU -> "Settings run text on the ${backend.name}"
+    else -> null
+}
+
+/** One app conversation, for the Home and Apps screens: which model answers it, and on which engine. */
+data class OpenChat(val clientName: String, val modelName: String, val engine: String?)
 
 fun estimatedTokenCount(characters: Int): Int = ((characters.coerceAtLeast(0) + 3) / 4)
 

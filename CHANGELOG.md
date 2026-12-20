@@ -2,6 +2,17 @@
 
 Each version lists what was added, changed, fixed and removed.
 
+## Unreleased
+
+### Changed
+
+- Apps no longer choose the model. One model is in memory at a time and answers every app: the model you load in the Models tab, or the default model when none is loaded. A `model` field in a request is ignored.
+- Each model card has **Load**, **Unload** and **Set as default**, and shows **Loaded** with its engine and **Default**. Home shows which model answers and has a Load or Unload button.
+- Status (`GET /v1/nimbus/status` and the Binder status) reports the answering model: id, name, loaded or not, backend, whether it is the default, capabilities and context sizes. `GET /v1/models` lists only that model and the embedding model.
+- Open app chats keep their history when you load another model, and continue on it. Home and Apps show each open chat with the model that answers it.
+- An NPU pack card says whether it is in use, and why not.
+- A Responses chat opened with an earlier conversation pins only its opening user messages, so the carried conversation is compacted like any other history when the context fills.
+
 ## 1.1.3
 
 ### Added

@@ -1,5 +1,21 @@
 # Nimbus AI — decision log
 
+## Unreleased — One loaded model, chosen only by the person
+
+**Decision:** Nimbus AI keeps at most one chat model in memory. Apps request inference, never a model. The person sets a default model and may load another; the loaded model answers every app, and with none loaded the default model loads on the next request.
+
+**Reason:** battery, memory and a simple runtime. Two models in memory would double the memory, and an app that picks its own model could load a large model the person did not choose.
+
+| Rejected | Why |
+|---|---|
+| Apps choose the model with the `model` field | Apps could load models the person did not choose, and each switch costs a reload |
+| Several models in memory at once | More memory and battery; not proven to run together on the reference phone |
+| Apps may ask the runtime to load a model | Same cost as choosing; apps read status instead |
+
+- A `model` field in a request is ignored, so OpenAI clients that always send one keep working.
+- Status reports the answering model, whether it is loaded, its backend and context sizes.
+- Idle unloading applies to a model the person loaded, as to any other.
+
 ## Unreleased — Engine adapters behind one API
 
 **Decision:** Nimbus AI is an inference server with one stable API and replaceable engines.

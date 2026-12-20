@@ -23,6 +23,9 @@ internal interface TextEngine {
     /** Drops any native state the engine keeps for [session]. */
     fun forget(session: RuntimeSessionKey)
 
+    /** Loads [request]'s model into memory without answering, for the Load button. */
+    suspend fun preload(request: EngineRequest, events: EngineEvents)
+
     /** Unloads the model. Sessions keep their history in the session layer. */
     fun release()
 }
