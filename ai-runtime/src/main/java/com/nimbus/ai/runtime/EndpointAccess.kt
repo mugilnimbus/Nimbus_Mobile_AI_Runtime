@@ -130,6 +130,9 @@ internal fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SH
 internal fun loopbackRequestAllowed(host: String?, origin: String?, port: Int): Boolean =
     origin == null && host != null && host.lowercase() in setOf("127.0.0.1:$port", "localhost:$port")
 
+/** The limit protects the model, so only requests that give it work count; status checks and closing a chat do not. */
+internal fun countsTowardRateLimit(method: String): Boolean = method == "POST"
+
 /** A fixed one-minute window per app. */
 internal class RequestRateLimiter {
     private val windows = HashMap<String, Pair<Long, Int>>()

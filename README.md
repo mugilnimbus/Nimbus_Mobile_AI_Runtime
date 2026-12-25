@@ -193,6 +193,8 @@ Without `-NoVersionBump`, the helper advances the patch version and version code
 | Used | For | License |
 |---|---|---|
 | LiteRT-LM | On-device inference engine | Apache-2.0 |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | The NPU engine on the Snapdragon 8 Elite, built with two [patches](ai-runtime/native/patches/) | MIT ([notices](ai-runtime/src/main/assets/licenses/llama.cpp.txt)) |
+| Qualcomm GenieX | The NPU engine on other Snapdragon chips | BSD-3-Clause and Qualcomm Terms of Use |
 | Gemma 4 E2B | Supported model, downloaded by the user | Gemma Terms of Use |
 | Kotlin, Jetpack Compose | Android app | Apache-2.0 |
 

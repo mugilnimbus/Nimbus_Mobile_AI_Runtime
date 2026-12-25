@@ -264,9 +264,9 @@ internal enum class RuntimePreset(val title: String, val description: String) {
     FAST("Fast", "Keeps the model loaded for instant answers");
 
     fun apply(settings: RuntimeSettings): RuntimeSettings = when (this) {
-        BATTERY -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 512, keepWarm = false, idleUnloadMinutes = 2, contextTokens = 4_096)
-        BALANCED -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 1_024, keepWarm = true, idleUnloadMinutes = 10, contextTokens = 4_096)
-        FAST -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 1_024, keepWarm = true, idleUnloadMinutes = 0, contextTokens = 4_096)
+        BATTERY -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 512, keepWarm = false, idleUnloadMinutes = 2, contextTokens = RuntimeSettings().contextTokens)
+        BALANCED -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 1_024, keepWarm = true, idleUnloadMinutes = 10, contextTokens = RuntimeSettings().contextTokens)
+        FAST -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 1_024, keepWarm = true, idleUnloadMinutes = 0, contextTokens = RuntimeSettings().contextTokens)
     }
 
     companion object {

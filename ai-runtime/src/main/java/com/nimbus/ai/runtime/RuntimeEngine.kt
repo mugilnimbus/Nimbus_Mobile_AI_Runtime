@@ -1,7 +1,10 @@
 package com.nimbus.ai.runtime
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import com.nimbus.ai.contract.InferenceProtocol
@@ -53,14 +56,32 @@ class RuntimeEngine(private val context: Context) : Closeable {
     fun servingModel(store: RuntimeModelStore = RuntimeModelStore(context), installed: List<InstalledModel> = store.installed()): InstalledModel? =
         servingModel(_metrics.value.loadedModelId, store.active(), installed)
 
+    /**
+     * The context each new chat gets now: the setting, or the NPU's smaller context when the serving
+     * model's text runs on the NPU. Status reports it, so apps size their requests to it.
+     */
+    fun servingContextTokens(store: RuntimeModelStore = RuntimeModelStore(context), settings: RuntimeSettings = RuntimeSettingsStore(context).load()): Int {
+        val model = servingModel(store)
+        val onNpu = model != null && store.npuPackFor(model) != null &&
+            runsOnNpu(settings.backend, packInstalled = true, npuCrashed = NpuCrashGuard(context).knownUnsafe(), hasMedia = false, schemaExpressible = true)
+        return servingContextTokens(settings.contextTokens, npuContextTokens.takeIf { onNpu })
+    }
+
     private val engineMutex = Mutex()
     private val sessionLock = Any()
     private val sessions = linkedMapOf<RuntimeSessionKey, SessionRecord>()
     /** Sessions removed to make room; their native state is dropped at the next engine step. */
     private val evicted = mutableListOf<SessionRecord>()
     private val liteRt = LiteRtTextEngine(context)
-    private val genieX = GenieXTextEngine(context) { model -> RuntimeModelStore(context).npuPackFor(model)?.let { RuntimeModelStore(context).companionFor(it) } }
-    private val engines: List<TextEngine> = listOf(genieX, liteRt)
+    private val npu = NpuTextEngine(context, ::draftFor)
+    /** Runs the NPU where [npu] cannot, until [npu] covers every phone it does. */
+    private val genieX = GenieXTextEngine(context, ::draftFor)
+    private val engines: List<TextEngine> = listOf(npu, genieX, liteRt)
+
+    private fun draftFor(model: InstalledModel): File? = RuntimeModelStore(context).run { npuPackFor(model)?.let(::companionFor) }
+    /** Only one: a turn that fails on [npu], such as a chat too long for it, moves to the GPU and not to GenieX, which drops part of a long chat without an error. */
+    private fun npuEngine(): TextEngine = if (npu.available) npu else genieX
+    private val npuContextTokens: Int get() = if (npu.available) NIMBUS_NPU_CONTEXT_TOKENS else GENIEX_NPU_CONTEXT_TOKENS
 
     private fun SessionRecord.profile() = EngineProfile(
         capabilities = config.capabilities,
@@ -91,6 +112,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
         ) {
             throw RuntimeSessionException("SESSION_LIMIT", "Close an existing inference session before opening another")
         }
+        log("${config.clientName} opened a chat: ${config.contextLimit} tokens of context, ${config.settings.maxOutputTokens} for each reply")
         SessionRecord(config).also { sessions[config.key] = it }.snapshot(created = true)
     }
 
@@ -196,8 +218,11 @@ class RuntimeEngine(private val context: Context) : Closeable {
                     hasMedia = message.attachments.any { it.capability == ModelCapability.VISION || it.capability == ModelCapability.AUDIO },
                     schemaExpressible = (record.config.settings.responseSchema == null || grammar != null || record.config.tools.isNotEmpty()) &&
                         !record.config.settings.thinkingEnabled
-                )
-                val route = if (useNpu && pack != null) listOf(genieX to store.fileFor(pack), liteRt to store.fileFor(model)) else listOf(liteRt to store.fileFor(model))
+                ) && synchronized(sessionLock) {
+                    // A chat opened with a larger context stays on LiteRT-LM once it outgrows the NPU's context.
+                    sessionContextHasCapacity(record.estimatedContextTokens, message.content.length, record.config.settings.maxOutputTokens, npuContextTokens)
+                }
+                val route = listOfNotNull(pack?.takeIf { useNpu }?.let { npuEngine() to store.fileFor(it) }, liteRt to store.fileFor(model))
                 if (record.config.settings.backend == RuntimeBackend.NPU && !useNpu) log("This request needs the GPU engine")
                 var reply: EngineReply? = null
                 val visible = StringBuilder()
@@ -207,12 +232,13 @@ class RuntimeEngine(private val context: Context) : Closeable {
                     engines.filter { it !== engine && it.loaded }.forEach { other -> other.release(); log("${other.label} engine released for the ${engine.label} engine") }
                     val request = synchronized(sessionLock) {
                         EngineRequest(
-                            session = key, model = model, modelFile = file, profile = profile, settings = record.config.settings,
+                            session = key, model = model, modelFile = file, settings = record.config.settings,
+                            profile = if (engine !== liteRt) profile.copy(contextTokens = minOf(profile.contextTokens, npuContextTokens)) else profile,
                             systemPrompt = record.config.systemPrompt, tools = record.config.tools, history = record.history.toList(),
                             historyRevision = record.historyRevision, turn = turn, attachments = message.attachments, grammar = grammar
                         )
                     }
-                    val isNpu = engine === genieX
+                    val isNpu = engine !== liteRt
                     if (isNpu) npuGuard.markAttempt()
                     synchronized(sessionLock) { record.activeEngine = engine }
                     update(RuntimePhase.GENERATING, "Generating response", model.name)
@@ -403,17 +429,25 @@ class RuntimeEngine(private val context: Context) : Closeable {
         val pack = store.npuPackFor(model)
         val npuGuard = NpuCrashGuard(context)
         val useNpu = pack != null && runsOnNpu(settings.backend, packInstalled = true, npuCrashed = npuGuard.consumeCrashMark(), hasMedia = false, schemaExpressible = true)
-        val engine = if (useNpu) genieX else liteRt
+        val engine = if (useNpu) npuEngine() else liteRt
         val request = EngineRequest(
             session = RuntimeSessionKey(-1, "load"), model = model, modelFile = store.fileFor(if (useNpu) pack!! else model),
-            profile = EngineProfile(setOf(ModelCapability.TEXT), settings.contextTokens, settings.maxImages, settings.enableMtp),
+            profile = EngineProfile(setOf(ModelCapability.TEXT), servingContextTokens(settings.contextTokens, npuContextTokens.takeIf { useNpu }), settings.maxImages, settings.enableMtp),
             settings = settings, systemPrompt = "", tools = emptyList(), history = emptyList(), historyRevision = 0,
             turn = RuntimeHistoryMessage(InferenceProtocol.ROLE_USER, ""), attachments = emptyList(), grammar = null
         )
         update(RuntimePhase.LOADING, "Loading ${model.name}", model.name)
         if (useNpu) npuGuard.markAttempt()
         try {
-            withContext(Dispatchers.Default) { engine.preload(request, events(model)) }
+            withContext(Dispatchers.Default) {
+                try {
+                    engine.preload(request, events(model))
+                } catch (failure: RuntimeSessionException) {
+                    if (engine !== npu || npu.available) throw failure
+                    log("${failure.message}. Using GenieX")
+                    genieX.preload(request.copy(profile = request.profile.copy(contextTokens = servingContextTokens(settings.contextTokens, npuContextTokens))), events(model))
+                }
+            }
         } catch (failure: Throwable) {
             releaseEngines()
             update(RuntimePhase.IDLE, "Could not load ${model.name}", model.name)
@@ -607,17 +641,20 @@ internal fun compactedRuntimeHistory(history: List<RuntimeHistoryMessage>, keepM
 }
 
 /**
- * Remembers a GPU or NPU attempt across process death. If the runtime starts and finds an
- * attempt that never finished, that backend crashed the process and AUTO stops using it.
+ * Remembers a GPU or NPU attempt across process death. If the runtime starts, finds an attempt that never
+ * finished and Android says the process crashed, that backend crashed it and AUTO stops using it. A process
+ * that Android closed for memory, an update or a force stop says nothing about the backend.
  */
-internal open class BackendCrashGuard(context: Context, private val kind: String) {
+internal open class BackendCrashGuard(private val context: Context, private val kind: String) {
     private val prefs = context.getSharedPreferences("runtime_${kind}_guard", Context.MODE_PRIVATE)
     private val pending = "${kind}_attempt_pending"
     private val unsafe = "${kind}_crashed_this_phone"
 
     /** True when this backend is known to crash this phone. A pending mark from a crashed run becomes permanent here. */
     fun consumeCrashMark(): Boolean {
-        if (prefs.getBoolean(pending, false) && kind !in attemptsInThisProcess) prefs.edit().putBoolean(unsafe, true).putBoolean(pending, false).commit()
+        if (prefs.getBoolean(pending, false) && kind !in attemptsInThisProcess) {
+            prefs.edit().apply { if (lastExitWasCrash()) putBoolean(unsafe, true) }.putBoolean(pending, false).commit()
+        }
         return prefs.getBoolean(unsafe, false)
     }
 
@@ -635,13 +672,45 @@ internal open class BackendCrashGuard(context: Context, private val kind: String
 
     fun knownUnsafe() = prefs.getBoolean(unsafe, false)
 
+    /** Before Android 11 the reason is not known, so an unfinished attempt counts as a crash. */
+    private fun lastExitWasCrash(): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return true
+        val exit = runCatching {
+            context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
+        }.getOrNull() ?: return true
+        return exitBlamesBackend(exit.reason, exit.status, exit.description)
+    }
+
     private companion object {
         val attemptsInThisProcess: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
     }
 }
 
+/**
+ * Whether the way a process ended points at the GPU or NPU it was using: a crash, a fatal signal other than
+ * Android's own kill, or a phone maker's limit on the buffers those engines use ("used too many dmabuf resource").
+ */
+internal fun exitBlamesBackend(reason: Int, status: Int, description: String?): Boolean = when (reason) {
+    ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR -> true
+    ApplicationExitInfo.REASON_SIGNALED -> status != SIGKILL
+    else -> description?.contains("dmabuf", ignoreCase = true) == true
+}
+
+private const val SIGKILL = 9
+
 internal class GpuCrashGuard(context: Context) : BackendCrashGuard(context, "gpu")
 internal class NpuCrashGuard(context: Context) : BackendCrashGuard(context, "npu")
+
+/**
+ * Whether a trim level means real memory pressure. UI_HIDDEN (20) only says Nimbus AI's screen closed, and
+ * BACKGROUND (40) that the process joined the cached list; neither asks for memory, and unloading on them
+ * dropped a model the person had just loaded as soon as they switched to another app.
+ */
+@Suppress("DEPRECATION")
+internal fun trimReleasesEngine(level: Int): Boolean = when (level) {
+    ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> true
+    else -> level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE
+}
 
 /** A request refusal for the phone's thermal state, or null when it may run. */
 internal fun thermalRefusal(status: Int): RuntimeSessionException? =
@@ -714,7 +783,7 @@ class RuntimeCoordinator private constructor(context: Context) {
         context.applicationContext.registerComponentCallbacks(object : ComponentCallbacks2 {
             @Suppress("DEPRECATION")
             override fun onTrimMemory(level: Int) {
-                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) scope.launch { embeddings.release(); engine.releaseEngineIfIdle("Android asked for memory") }
+                if (trimReleasesEngine(level)) scope.launch { embeddings.release(); engine.releaseEngineIfIdle("Android asked for memory") }
             }
             override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = Unit
             @Deprecated("Deprecated in Java")

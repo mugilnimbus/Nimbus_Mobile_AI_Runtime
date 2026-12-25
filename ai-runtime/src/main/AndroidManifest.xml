@@ -61,6 +61,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Any app may connect: it only wakes the runtime and offers no calls. -->
+        <service
+            android:name=".WakeService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.nimbus.ai.action.WAKE" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".EndpointService"
             android:exported="false"

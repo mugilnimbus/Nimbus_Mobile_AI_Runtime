@@ -1,5 +1,79 @@
 # Nimbus AI — decision log
 
+## Unreleased — 32-bit numbers for E2B on the GPU
+
+**Decision:** Gemma 4 E2B calculates with 32-bit numbers on the GPU. Gemma 4 E4B keeps LiteRT-LM's default of 16 bits.
+
+**Reason:** with 16 bits, [E2B misread long chats](../../.spikes/gpu-recall/README.md): 3 of 12 facts at 3,549 tokens, against 11 of 12 with 32 bits.
+
+| Rejected | Why |
+|---|---|
+| 32 bits for E4B | It already finds all facts, and 32 bits use 2.2 GB more memory |
+| 16 bits for short chats only | The precision is set when the model loads, so a growing chat would need a reload |
+
+## Unreleased — Larger models run on the GPU
+
+**Decision:** a model runs on the NPU only when it has an NPU pack, and it gets a pack only after it survives the busy-phone test on the reference phone. Gemma 4 E2B has one. Gemma 4 E4B does not, so it runs on the GPU.
+
+**Reason:** [E4B on the NPU](../../.spikes/npu-e4b/README.md) used 3.7 GB of NPU buffers. Android stopped Nimbus AI in 2 of 2 runs when the camera opened. On the GPU it stayed alive and wrote faster.
+
+| Rejected | Why |
+|---|---|
+| A limit on the file size | Part of the file never goes to the NPU: E4B is 4.6 GB, with 2.9 GB of weights on the NPU |
+| A limit on the NPU memory | The safe value is known only to lie between 1.7 GB (E2B) and 3.7 GB (E4B) |
+
+## Unreleased — Own NPU engine for the Snapdragon 8 Elite
+
+**Decision:** on the Snapdragon 8 Elite, Gemma 4 E2B text runs on Nimbus AI's own llama.cpp build, with 8K of context. Other Snapdragon phones keep GenieX, with 4K.
+
+**Reason:** it writes faster, stops when the caller leaves, and refuses a prompt that is too long. Numbers: [NPU engine design](NPU_ENGINE_DESIGN.md#slice-1-results).
+
+**Cost:** 11 MB of libraries, a native build in Docker, and a load that takes 1.5 to 2.5 s longer than GenieX.
+
+| Rule | Reason |
+|---|---|
+| A turn that fails on this engine moves to the GPU, not to GenieX | GenieX drops a part of a long chat without an error |
+| If the model does not load, GenieX serves the NPU until Nimbus AI restarts | A chat never waits for the same failure twice |
+| 8K of context | 1,663 MB of NPU buffers, against 1,635 MB at 4K and 3,364 MB for GenieX at 4K. This is still over the 1.5 GB limit of HyperOS, which did not stop the app in two minutes in the background |
+
+## Unreleased — A service wakes a frozen Nimbus AI
+
+**Decision:** Nimbus AI exports a bound service with no calls (`com.nimbus.ai.action.WAKE`). An app binds it to wake Nimbus AI.
+
+**Reason:** opening the access screen also wakes Nimbus AI, but closing that screen brings the calling app back to the front. On the reference phone (Xiaomi 15 Ultra, HyperOS) that froze Nimbus AI again about 40 ms later, each time.
+
+**Cost:** any app on the phone can wake Nimbus AI. It gets nothing else: a request without a token is refused.
+
+| Rejected | Why |
+|---|---|
+| Access screen only | Nimbus AI can freeze again at once |
+| Limit the service to apps with the same signing key | Apps that the user allowed but that others signed could not wake it |
+
+## Unreleased — 8K context, 4K on the NPU with GenieX
+
+**Decision:** a chat gets 8,192 tokens of context by default. The person can set up to 16,384. When the serving model's text runs on the NPU through GenieX, a chat gets 4,096 tokens. Status reports the context a new chat gets, so apps size their requests to it.
+
+**Cost:** on the GPU, a larger context needs much more memory. Gemma 4 E4B on the reference phone (16 GB):
+
+| Context | Graphics memory |
+|---|---|
+| 4K | 3.5 GB |
+| 8K | 4.5 GB |
+| 10K | 5.0 GB |
+| 12K | 5.9 GB |
+| 16K | 7.0 GB |
+
+These are the whole phone's GPU memory (`dumpsys meminfo`, the `GPU` line) with the model loaded, less the value without it. The memory that Android reports for Nimbus AI alone (about 1.4 GB at 16K) leaves most of it out.
+
+**Reason:** at 4K a tool-using app such as Venusta has about 1,800 tokens of fixed prompt and tools, so a chat fills after a few turns. On the reference phone (Xiaomi 15 Ultra, HyperOS), Gemma 4 E2B on the NPU at 16K used 3.6 GB of NPU buffers and HyperOS stopped the app at its 1.5 GB limit. At 4K it was not stopped, although it also uses 3.4 GB. When HyperOS applies the limit is not known.
+
+| Rejected | Why |
+|---|---|
+| 4K everywhere | A tool-using chat fills after a few turns |
+| 16K by default | With Gemma 4 E4B, about 2.3 GB of the phone's 16 GB stayed free. HyperOS closed other apps while the model loaded |
+| 16K on the NPU | HyperOS stops Nimbus AI about 40 s after the load |
+| 8K on the NPU with GenieX | The phone ran out of memory while E2B loaded: Android's low-memory killer stopped other apps, then Nimbus AI while it was on screen |
+
 ## Unreleased — One loaded model, chosen only by the person
 
 **Decision:** Nimbus AI keeps at most one chat model in memory. Apps request inference, never a model. The person sets a default model and may load another; the loaded model answers every app, and with none loaded the default model loads on the next request.
@@ -29,7 +103,8 @@ Router      picks an engine by what the request needs
    ▼
 TextEngine  capabilities · load · generate (stream) · cancel · close
    ├─ LiteRT-LM adapter   GPU or CPU; text, images, audio
-   └─ GenieX adapter      NPU; text
+   ├─ Nimbus NPU adapter  NPU on the Snapdragon 8 Elite; text
+   └─ GenieX adapter      NPU on other Snapdragon chips; text
 ```
 
 | Rule | Reason |

@@ -1,0 +1,11 @@
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -2370,7 +2370,7 @@
+     }
+ 
+     auto open_session = [&](const std::string & prefix, std::string & uri_out) -> int {
+-        const std::string htp_uri = prefix + "libggml-htp-v" + std::to_string(opt_arch) +
++        const std::string htp_uri = prefix + "libnimbus-htp-v" + std::to_string(opt_arch) +
+                                     ".so?htp_iface_skel_handle_invoke&_modver=1.0";
+ 
+         std::vector<char> session_uri(htp_uri.size() + 256);

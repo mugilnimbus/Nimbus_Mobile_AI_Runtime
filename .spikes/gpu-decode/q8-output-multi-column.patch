@@ -1,0 +1,147 @@
+diff --git a/ggml/src/ggml-opencl/kernels/mul_mv_q8_0_f32_flat.cl b/ggml/src/ggml-opencl/kernels/mul_mv_q8_0_f32_flat.cl
+index 33b0439..4fa63ee 100644
+--- a/ggml/src/ggml-opencl/kernels/mul_mv_q8_0_f32_flat.cl
++++ b/ggml/src/ggml-opencl/kernels/mul_mv_q8_0_f32_flat.cl
+@@ -202,3 +202,76 @@ kernel void kernel_mul_mv_q8_0_f32_flat(
+         }
+     }
+ }
++
++#ifdef ADRENO_GPU
++// Multi-column variants (2 to 4 activation columns) for small batches, such as the
++// verify batch of speculative decoding. The weights are read once and used for every
++// column, so the cost stays close to one column when memory bandwidth is the limit.
++#define Q8_MC_ROW(row, ax, ad) \
++        qv    = convert_float8(vload8(0, ax + qoff)); \
++        scale = ad[ib]; \
++        for (int c = 0; c < NC; c++) { \
++            sumf[c].s##row += (dot(qv.lo, yl[c].lo) + dot(qv.hi, yl[c].hi))*scale; \
++        }
++
++#define Q8_MC_KERNEL(name, ncols) \
++REQD_SUBGROUP_SIZE_64 \
++kernel void name( \
++    global char  * src0_q, \
++    global half  * src0_d, \
++    global char  * src1, \
++    ulong          offset1, \
++    global char  * dst, \
++    ulong          offsetd, \
++    int            ne00, \
++    int            ne01, \
++    ulong          nb11 \
++) { \
++    enum { NC = ncols }; \
++    src1 = src1 + offset1; \
++    global float * dst_f32 = (global float *)(dst + offsetd); \
++    const int nb = ne00/QK8_0; \
++    int first_row = (get_group_id(0)*N_SG_Q8_0 + get_sub_group_id())*N_R0_Q8_0; \
++    /* keep the padded tail subgroups inside src0 */ \
++    first_row = min(first_row, max(ne01 - N_R0_Q8_0, 0)); \
++    global char * ax0 = src0_q + (first_row + 0)*nb*QK8_0; \
++    global char * ax1 = src0_q + (first_row + 1)*nb*QK8_0; \
++    global char * ax2 = src0_q + (first_row + 2)*nb*QK8_0; \
++    global char * ax3 = src0_q + (first_row + 3)*nb*QK8_0; \
++    global half * ad0 = src0_d + (first_row + 0)*nb; \
++    global half * ad1 = src0_d + (first_row + 1)*nb; \
++    global half * ad2 = src0_d + (first_row + 2)*nb; \
++    global half * ad3 = src0_d + (first_row + 3)*nb; \
++    const int ix = get_sub_group_local_id()/4; \
++    const int il = get_sub_group_local_id()%4; \
++    float4 sumf[NC]; \
++    float8 yl[NC]; \
++    float8 qv; \
++    float  scale; \
++    for (int c = 0; c < NC; c++) { sumf[c] = 0.0f; } \
++    for (int ib = ix; ib < nb; ib += N_SIMDWIDTH/4) { \
++        const int qoff = ib*QK8_0 + il*NB_Q8_0; \
++        for (int c = 0; c < NC; c++) { \
++            yl[c] = vload8(0, (global float *)(src1 + c*nb11) + qoff); \
++        } \
++        Q8_MC_ROW(0, ax0, ad0) \
++        Q8_MC_ROW(1, ax1, ad1) \
++        Q8_MC_ROW(2, ax2, ad2) \
++        Q8_MC_ROW(3, ax3, ad3) \
++    } \
++    for (int c = 0; c < NC; c++) { \
++        float4 tot = (float4)( \
++            sub_group_reduce_add(sumf[c].s0), \
++            sub_group_reduce_add(sumf[c].s1), \
++            sub_group_reduce_add(sumf[c].s2), \
++            sub_group_reduce_add(sumf[c].s3)); \
++        if (get_sub_group_local_id() == 0) { \
++            vstore4(tot, 0, dst_f32 + (ulong)c*ne01 + first_row); \
++        } \
++    } \
++}
++
++Q8_MC_KERNEL(kernel_mul_mv_q8_0_f32_flat_mc2, 2)
++Q8_MC_KERNEL(kernel_mul_mv_q8_0_f32_flat_mc3, 3)
++Q8_MC_KERNEL(kernel_mul_mv_q8_0_f32_flat_mc4, 4)
++#endif // ADRENO_GPU
+diff --git a/ggml/src/ggml-opencl/ops.h b/ggml/src/ggml-opencl/ops.h
+index 5668713..4a8d823 100644
+--- a/ggml/src/ggml-opencl/ops.h
++++ b/ggml/src/ggml-opencl/ops.h
+@@ -651,6 +651,7 @@ struct ggml_opencl_mul_mat_kernels {
+     cl_kernel kernel_mul_mv_mxfp4_f32_flat;
+     cl_kernel kernel_mul_mv_q8_0_f32;
+     cl_kernel kernel_mul_mv_q8_0_f32_flat;
++    cl_kernel kernel_mul_mv_q8_0_f32_flat_mc[3] = {}; // 2, 3 and 4 columns, Adreno only
+     cl_kernel kernel_mul_mv_iq4_nl_f32;
+     cl_kernel kernel_mul_mv_iq4_nl_f32_flat;
+     cl_kernel kernel_mul_mm_f32_f32_l4_lm;
+diff --git a/ggml/src/ggml-opencl/ops/mul_mat.cpp b/ggml/src/ggml-opencl/ops/mul_mat.cpp
+index 2c8e593..7b166ae 100644
+--- a/ggml/src/ggml-opencl/ops/mul_mat.cpp
++++ b/ggml/src/ggml-opencl/ops/mul_mat.cpp
+@@ -460,6 +460,12 @@ void ggml_cl_load_kernels_mul_mat(ggml_backend_opencl_context * backend_ctx) {
+             build_program_from_source(backend_ctx, kernel_src.c_str(), compile_opts);
+ 
+         CL_CHECK((backend_ctx->mul_mat.kernel_mul_mv_q8_0_f32_flat = clCreateKernel(prog, "kernel_mul_mv_q8_0_f32_flat", &err), err));
++        if (backend_ctx->gpu_family == ADRENO) {
++            const char * names[3] = { "kernel_mul_mv_q8_0_f32_flat_mc2", "kernel_mul_mv_q8_0_f32_flat_mc3", "kernel_mul_mv_q8_0_f32_flat_mc4" };
++            for (int i = 0; i < 3; i++) {
++                CL_CHECK((backend_ctx->mul_mat.kernel_mul_mv_q8_0_f32_flat_mc[i] = clCreateKernel(prog, names[i], &err), err));
++            }
++        }
+         CL_CHECK(clReleaseProgram(prog));
+         GGML_LOG_CONT(".");
+     }
+@@ -5481,6 +5487,36 @@ static void ggml_cl_mv_q8_0_f32(ggml_backend_t backend, const ggml_tensor * src0
+     cl_kernel kernel;
+ 
+ #ifdef GGML_OPENCL_SOA_Q
++    // Small batches read the weights once for up to 4 columns.
++    if (backend_ctx->gpu_family == ADRENO && ne11 >= 2 && ne11 <= 8 &&
++        ne02 == 1 && ne03 == 1 && ne12 == 1 && ne13 == 1 && ne01 >= 4) {
++        for (int col = 0; col < ne11; ) {
++            const int left = ne11 - col;
++            const int nc   = left == 5 ? 3 : MIN(left, 4); // never leave a single column
++            cl_kernel kernel_mc = backend_ctx->mul_mat.kernel_mul_mv_q8_0_f32_flat_mc[nc - 2];
++
++            const cl_ulong off1 = offset1 + col*nb11;
++            const cl_ulong offd = offsetd + col*(cl_ulong) ne0*sizeof(float);
++
++            CL_CHECK(clSetKernelArg(kernel_mc, 0, sizeof(cl_mem),   &extra0_q8_0->q));
++            CL_CHECK(clSetKernelArg(kernel_mc, 1, sizeof(cl_mem),   &extra0_q8_0->d));
++            CL_CHECK(clSetKernelArg(kernel_mc, 2, sizeof(cl_mem),   &extra1->data_device));
++            CL_CHECK(clSetKernelArg(kernel_mc, 3, sizeof(cl_ulong), &off1));
++            CL_CHECK(clSetKernelArg(kernel_mc, 4, sizeof(cl_mem),   &extrad->data_device));
++            CL_CHECK(clSetKernelArg(kernel_mc, 5, sizeof(cl_ulong), &offd));
++            CL_CHECK(clSetKernelArg(kernel_mc, 6, sizeof(int),      &ne00));
++            CL_CHECK(clSetKernelArg(kernel_mc, 7, sizeof(int),      &ne01));
++            CL_CHECK(clSetKernelArg(kernel_mc, 8, sizeof(cl_ulong), &nb11));
++
++            // 2 subgroups of 64 per workgroup, 4 rows each
++            size_t gws[] = { (size_t) CEIL_DIV(ne01, 8)*64, 2, 1 };
++            size_t lws[] = { 64, 2, 1 };
++            backend_ctx->enqueue_ndrange_kernel(kernel_mc, 3, gws, lws, dst);
++            col += nc;
++        }
++        return;
++    }
++
+     kernel = backend_ctx->mul_mat.kernel_mul_mv_q8_0_f32_flat;
+ 
+     // nth0 - subgroup size

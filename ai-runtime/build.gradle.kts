@@ -48,6 +48,10 @@ android {
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     // The Hexagon NPU loads its *Skel.so libraries from a real folder, so native libraries stay extracted.
     packaging.jniLibs.useLegacyPackaging = true
+    // The Nimbus NPU engine, made by native/build.sh. Without it the app uses GenieX for the NPU.
+    sourceSets["main"].jniLibs.srcDir("native/out")
+    // This one is code for the NPU; Android's strip tool cannot read it.
+    packaging.jniLibs.keepDebugSymbols += "**/libnimbus-htp-*.so"
 }
 
 kotlin {

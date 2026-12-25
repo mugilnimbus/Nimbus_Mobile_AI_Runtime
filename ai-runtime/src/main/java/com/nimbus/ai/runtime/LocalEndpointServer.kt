@@ -50,16 +50,18 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
             Thread({
                 while (running.get()) {
                     val socket = runCatching { server.accept() }.getOrNull() ?: break
-                    socket.soTimeout = READ_TIMEOUT_MILLIS
-                    dispatch(socket) { socket.use { handle(it.getInputStream(), it.getOutputStream(), peerUid = null) } }
+                    dispatch(socket) {
+                        socket.soTimeout = READ_TIMEOUT_MILLIS
+                        handle(socket.getInputStream(), socket.getOutputStream(), peerUid = null)
+                    }
                 }
             }, "endpoint-tcp").start()
             Thread({
                 while (running.get()) {
                     val socket = runCatching { socketServer.accept() }.getOrNull() ?: break
-                    socket.soTimeout = READ_TIMEOUT_MILLIS
                     dispatch(socket) {
-                        socket.use { handle(it.inputStream, it.outputStream, peerUid = runCatching { it.peerCredentials.uid }.getOrDefault(-1)) }
+                        socket.soTimeout = READ_TIMEOUT_MILLIS
+                        handle(socket.inputStream, socket.outputStream, peerUid = runCatching { socket.peerCredentials.uid }.getOrDefault(-1))
                     }
                 }
             }, "endpoint-local").start()
@@ -71,7 +73,7 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
 
     private fun dispatch(socket: java.io.Closeable, work: () -> Unit) {
         try {
-            workers.execute(work)
+            workers.execute { serveCaller(socket, work) }
         } catch (_: RejectedExecutionException) {
             runCatching { socket.close() }
         }
@@ -104,7 +106,9 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
                 ?: throw HttpError(401, "authentication_error", "missing_token", "Send Authorization: Bearer <token>")
             val grant = tokens.verify(token) ?: throw HttpError(401, "authentication_error", "invalid_token", "The token is invalid, expired, or revoked")
             if (peerUid != null && peerUid != grant.uid) throw HttpError(403, "permission_error", "wrong_app", "This token belongs to another app")
-            if (!limiter.allow(grant.packageName, grant.requestsPerMinute, System.currentTimeMillis())) {
+            if (countsTowardRateLimit(request.method) && !limiter.allow(grant.packageName, grant.requestsPerMinute, System.currentTimeMillis())) {
+                // Closing with unread data resets the connection, and the app would never see this answer.
+                discardBody(stream, request.headers)
                 throw HttpError(429, "rate_limit_error", "rate_limited", "Too many requests from this app; retry in a minute")
             }
             // The body is read only after the caller is known, so an unknown caller cannot make the runtime hold a large body.
@@ -391,6 +395,16 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         return HttpRequest(start[0].uppercase(), start[1], headers)
     }
 
+    private fun discardBody(input: BufferedInputStream, headers: Map<String, String>) {
+        var left = (headers["content-length"]?.toLongOrNull() ?: 0L).coerceAtMost(MAX_BODY_BYTES)
+        val buffer = ByteArray(16 * 1024)
+        while (left > 0) {
+            val n = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+            if (n < 0) return
+            left -= n
+        }
+    }
+
     private fun readBody(input: BufferedInputStream, headers: Map<String, String>): ByteArray {
         val length = headers["content-length"]?.toLongOrNull() ?: 0L
         if (length < 0 || length > MAX_BODY_BYTES) throw HttpError(413, "invalid_request_error", "body_too_large", "The request body is larger than ${MAX_BODY_BYTES / 1_048_576} MB")
@@ -452,6 +466,18 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
         private const val ATTACHMENT_DIRECTORY = "endpoint_attachments"
         private const val MAX_BODY_BYTES = 24L * 1_048_576
         private const val DEFAULT_SYSTEM_PROMPT = "You are a helpful, accurate, private on-device assistant."
+    }
+}
+
+/**
+ * Serves one connection and closes it. The caller can leave at any moment, also while its error answer is written;
+ * that ends this connection and nothing else.
+ */
+internal fun serveCaller(socket: java.io.Closeable, work: () -> Unit) {
+    try {
+        socket.use { work() }
+    } catch (_: IOException) {
+        // The caller went away.
     }
 }
 

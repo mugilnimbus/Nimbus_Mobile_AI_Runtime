@@ -26,7 +26,6 @@ class RuntimeModelDeviceTest {
                 RuntimeSessionConfig(
                     key = key,
                     clientName = "Runtime physical-device test",
-                    modelId = model.id,
                     capabilities = setOf(ModelCapability.TEXT),
                     systemPrompt = "Reply with a short plain-text acknowledgement.",
                     contextLimit = model.contextWindow,

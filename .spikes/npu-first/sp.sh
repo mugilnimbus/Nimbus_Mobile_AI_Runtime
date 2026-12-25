@@ -1,0 +1,3 @@
+# sp.sh label prompt n_predict extra...   guess-ahead writing on the NPU
+l=$1 f=$2 n=$3; shift 3
+timeout 60 adb ${PHONE:+-s "$PHONE"} shell "cd /data/local/tmp/nimbus-spike; chmod 755 llama-*; export LD_LIBRARY_PATH=\$PWD ADSP_LIBRARY_PATH=\$PWD; M=/sdcard/Android/data/com.nimbus.ai.runtime/files/models; ./llama-speculative-simple -m \$M/gemma-4-e2b-it-npu.gguf -md \$M/gemma-4-e2b-it-npu-mtp.gguf --spec-type draft-mtp -f $f -n $n -c 4096 --temp 0 -ngl 99 -ngld 99 --device HTP0 --device-draft HTP0 -t 4 $* > sp.txt 2>sp.err </dev/null; echo \"exit \$?\"; cat sp.txt sp.err | grep -E 'decoded|accept  |n_drafted|error' | tail -4; md5sum sp.txt | cut -c1-8" | tr '\n' ' ' | sed "s/^/$l | /; s/ \+/ /g"; echo

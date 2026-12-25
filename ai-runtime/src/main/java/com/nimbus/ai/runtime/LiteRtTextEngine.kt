@@ -1,6 +1,7 @@
 package com.nimbus.ai.runtime
 
 import android.content.Context
+import com.google.ai.edge.litertlm.ActivationDataType
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -183,7 +184,8 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
                         audioBackend = if (ModelCapability.AUDIO in enabled) resolvedComponentBackend(settings.audioBackend, Backend.CPU()) else null,
                         maxNumTokens = profile.contextTokens,
                         maxNumImages = if (ModelCapability.VISION in enabled) profile.maxImages else null,
-                        cacheDir = cache.absolutePath
+                        cacheDir = cache.absolutePath,
+                        activationDataType = if (name == "GPU" && gpuNeedsFullPrecision(request.model.id)) ActivationDataType.FLOAT32 else null
                     )
                 ).also(Engine::initialize)
             }

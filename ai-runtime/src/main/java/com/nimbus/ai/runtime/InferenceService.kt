@@ -334,7 +334,7 @@ internal fun servingStatus(context: android.content.Context): JSONObject {
         .put("backend", if (loaded) metrics.backend else "Not loaded")
         .put("isDefaultModel", model != null && model.id == store.active()?.id)
         .put("capabilities", JSONArray(model?.capabilities.orEmpty().map { it.name.lowercase() }))
-        .put("contextTokens", RuntimeSettingsStore(context).load().contextTokens)
+        .put("contextTokens", engine.servingContextTokens(store))
         .put("contextWindow", model?.contextWindow ?: 0)
 }
 
@@ -370,10 +370,12 @@ internal fun buildSessionConfig(context: android.content.Context, ownerUid: Int,
     if (capabilities.isEmpty() || ModelCapability.TEXT !in capabilities || !selectedModel.capabilities.containsAll(capabilities)) {
         throw RuntimeSessionException("UNSUPPORTED_CAPABILITY", "The requested model does not support this session capability profile")
     }
+    // On the NPU the chat gets at most the NPU engine's context (see NIMBUS_NPU_CONTEXT_TOKENS).
+    val servingContext = RuntimeCoordinator.get(context).engine.servingContextTokens(modelStore, defaults)
     val contextLimit = boundedSessionContext(
-        requested = input.optInt(InferenceProtocol.FIELD_CONTEXT_TOKENS, defaults.contextTokens),
-        runtimeDefault = defaults.contextTokens,
-        modelMaximum = selectedModel.contextWindow
+        requested = input.optInt(InferenceProtocol.FIELD_CONTEXT_TOKENS, servingContext),
+        runtimeDefault = servingContext,
+        modelMaximum = minOf(selectedModel.contextWindow, servingContext)
     )
     val maxOutput = input.optInt(InferenceProtocol.FIELD_MAX_OUTPUT_TOKENS, defaults.maxOutputTokens)
         .coerceIn(MIN_OUTPUT_TOKENS, minOf(MAX_OUTPUT_TOKENS, contextLimit / 2))

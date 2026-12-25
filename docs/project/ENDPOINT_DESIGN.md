@@ -42,6 +42,8 @@ The runtime serves any app on the phone through one API. That API is the same AP
 4. If the user allows it, the runtime returns a token to that app only.
 5. The app sends `Authorization: Bearer <token>` on each request.
 
+Some Android builds, such as HyperOS, freeze Nimbus AI in the background. A network request does not wake it. An app that gets no answer binds the service `com.nimbus.ai.action.WAKE`, sends its request, and unbinds. Any app may bind it: the service has no calls, and each request still needs a token.
+
 | Property | Value |
 |---|---|
 | Token format | `nrt_` + 256 random bits, base64url |

@@ -61,7 +61,8 @@ data class RuntimeSettings(
     val visionBackend: RuntimeBackend = RuntimeBackend.AUTO,
     val audioBackend: RuntimeBackend = RuntimeBackend.CPU,
     val maxOutputTokens: Int = 1024,
-    val contextTokens: Int = 4_096,
+    /** 16K takes 7 GB with Gemma 4 E4B on the GPU, and 8K takes 4.5 GB. */
+    val contextTokens: Int = 8_192,
     val temperature: Double = 0.7,
     val topK: Int = 40,
     val topP: Double = 0.95,
@@ -330,7 +331,7 @@ val InstalledModel.isNpuPack get() = accelerates != null
 fun runtimeBackendOrder(backend: RuntimeBackend, capabilities: Set<ModelCapability>): List<RuntimeBackend> = when (backend) {
     RuntimeBackend.CPU -> listOf(RuntimeBackend.CPU)
     RuntimeBackend.GPU -> listOf(RuntimeBackend.GPU)
-    // NPU serves text through GenieX; the LiteRT-LM engine below serves what the NPU cannot.
+    // An NPU engine serves text; the LiteRT-LM engine below serves what the NPU cannot.
     RuntimeBackend.NPU -> listOf(RuntimeBackend.GPU, RuntimeBackend.CPU)
     // GPU first: on the reference phone it answers a 1,000-token prompt about 7x sooner and
     // uses about a quarter of the memory. CPU stays as the fallback when the GPU engine cannot start.
@@ -338,11 +339,28 @@ fun runtimeBackendOrder(backend: RuntimeBackend, capabilities: Set<ModelCapabili
 }
 
 /**
+ * LiteRT-LM calculates with 16-bit numbers on the GPU. Gemma 4 E2B then misreads chats of about 3,500 tokens
+ * and more, so it gets 32-bit numbers. Gemma 4 E4B reads them correctly, and 32 bits cost it 2 GB more memory.
+ */
+internal fun gpuNeedsFullPrecision(modelId: String): Boolean = modelId == "gemma-4-e2b-it"
+
+/**
  * Whether one request runs on the NPU engine. Images and audio, a reply schema the grammar
  * converter cannot express, a missing NPU pack and a known NPU crash all keep it on LiteRT-LM.
  */
 fun runsOnNpu(choice: RuntimeBackend, packInstalled: Boolean, npuCrashed: Boolean, hasMedia: Boolean, schemaExpressible: Boolean): Boolean =
     (choice == RuntimeBackend.AUTO || choice == RuntimeBackend.NPU) && packInstalled && !npuCrashed && !hasMedia && schemaExpressible
+
+/**
+ * The most context a chat gets on the NPU. An engine's NPU buffers grow with the context, and HyperOS stops an
+ * app whose buffers pass its limit. Each value is proven on the reference phone.
+ */
+const val NIMBUS_NPU_CONTEXT_TOKENS = 8_192
+/** HyperOS stopped the app with GenieX at 16K (3.6 GB of NPU buffers), and has not at 4K (3.4 GB). */
+const val GENIEX_NPU_CONTEXT_TOKENS = 4_096
+
+/** The context a chat gets: the setting, but at most [npuContext] when the serving model's text runs on the NPU. */
+fun servingContextTokens(setting: Int, npuContext: Int?): Int = minOf(setting, npuContext ?: setting)
 
 /**
  * The model that answers every request: the loaded model, or the default model when none is

@@ -51,4 +51,11 @@ class EndpointSecurityTest {
         assertEquals("order does not matter", signerSetDigest(listOf(a, b)), signerSetDigest(listOf(b, a)))
         assertNotEquals("a second signer changes the identity", signerSetDigest(listOf(a)), signerSetDigest(listOf(a, b)))
     }
+
+    @Test
+    fun statusChecksAndClosingAChatDoNotUseTheRequestLimit() {
+        assertTrue(countsTowardRateLimit("POST"))
+        assertFalse(countsTowardRateLimit("GET"))
+        assertFalse(countsTowardRateLimit("DELETE"))
+    }
 }

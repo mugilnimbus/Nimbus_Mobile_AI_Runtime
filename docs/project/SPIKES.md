@@ -14,6 +14,8 @@ Status: **Built.** Gemma 4 E2B text runs on the Hexagon NPU through Qualcomm Gen
 | Same, with the MTP draft model | Decode 46 tok/s (draft length 3); length 2 gives 46, length 4 gives 38 |
 | GenieX GPU (OpenCL) | First token 532 ms, decode 25 tok/s: slower than LiteRT-LM on the GPU |
 | GenieX hybrid | Crashes in the OpenCL backend |
+| llama.cpp `0e0a8c2`, read on the NPU, write on the GPU | Works: hand-over 3 ms, 20 answers without a crash. Decode 24 tok/s, and each chip holds its own weights: [one-engine](../../.spikes/one-engine/README.md) |
+| GenieX NPU without the QNN libraries | Works at the same speed; APK content 145 MB → 66 MB: [no-qnn](../../.spikes/no-qnn/README.md) |
 | GenieX QAIRT, Qwen3 1.7B and 4B | Works, slower decode than Gemma 4 E2B on llama.cpp |
 
 | Finding | Effect on the design |

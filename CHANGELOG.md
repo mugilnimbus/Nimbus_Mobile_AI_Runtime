@@ -4,14 +4,38 @@ Each version lists what was added, changed, fixed and removed.
 
 ## Unreleased
 
+## 1.2.0
+
+Venusta 1.4.0 uses the new wake service. Earlier Venusta versions keep working.
+
+### Added
+
+- An app can wake a frozen Nimbus AI by connecting to its wake service (`com.nimbus.ai.action.WAKE`). No screen opens. The service gives no data and no access to the model.
+
 ### Changed
 
+- On the Snapdragon 8 Elite, Gemma 4 E2B text runs on Nimbus AI's own NPU engine. It writes about 1.2 to 1.9 times as fast as before. Loading takes 1.5 to 2.5 s longer.
 - Apps no longer choose the model. One model is in memory at a time and answers every app: the model you load in the Models tab, or the default model when none is loaded. A `model` field in a request is ignored.
 - Each model card has **Load**, **Unload** and **Set as default**, and shows **Loaded** with its engine and **Default**. Home shows which model answers and has a Load or Unload button.
 - Status (`GET /v1/nimbus/status` and the Binder status) reports the answering model: id, name, loaded or not, backend, whether it is the default, capabilities and context sizes. `GET /v1/models` lists only that model and the embedding model.
 - Open app chats keep their history when you load another model, and continue on it. Home and Apps show each open chat with the model that answers it.
 - An NPU pack card says whether it is in use, and why not.
 - A Responses chat opened with an earlier conversation pins only its opening user messages, so the carried conversation is compacted like any other history when the context fills.
+- Each chat gets 8K tokens of context by default, in every preset (was 4K). You can set up to 16K, but Gemma 4 E4B then takes about 7 GB of memory instead of 4.5 GB. On the NPU a chat gets 8K on the Snapdragon 8 Elite and keeps 4K on other chips: at 16K the NPU's buffers pass the 1.5 GB that HyperOS allows an app. Status reports the context the serving model's engine gives a new chat.
+- A chat that has outgrown the NPU's context stays on the GPU or CPU engine instead of moving to the NPU.
+- The Activity log shows each new chat's context and reply limit.
+
+### Fixed
+
+- Gemma 4 E2B on the GPU reads long chats correctly. With about 3,500 tokens it used to find 3 of 12 facts, and now finds 11. It reads at about half the speed and uses about 0.6 GB more memory.
+- On the Snapdragon 8 Elite, a text answer on the NPU stops when its app leaves. It used to be written to the end, which could block the next answer for half a minute.
+- On the Snapdragon 8 Elite, a chat too long for the NPU moves to the GPU. The NPU engine used to drop part of it without an error.
+- On the Snapdragon 8 Elite, model control marks inside a person's text stay text. The NPU engine used to obey them.
+- The request limit of an app counts only requests that give the model work. Status checks and closing a chat used to count too, so an app reached the limit after a few answers.
+- Nimbus AI no longer crashes when it answers an app that has already closed the connection, which happened when Android woke it after a freeze.
+- An app over its limit gets the "too many requests" answer. A large request used to end in a reset connection instead.
+- Nimbus AI turns the GPU or NPU off only after a real crash. A phone that closed Nimbus AI for memory, or an app update, between loading a model and its first answer used to count as a GPU crash, and Auto stayed on the slower CPU.
+- A loaded model stays loaded when you leave Nimbus AI. Closing its screen used to count as a memory warning and unload the model.
 
 ## 1.1.3
 

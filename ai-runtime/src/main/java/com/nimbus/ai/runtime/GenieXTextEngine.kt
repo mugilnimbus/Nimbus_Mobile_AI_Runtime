@@ -33,12 +33,8 @@ internal class GenieXTextEngine(private val context: Context, private val draftF
 
     override suspend fun generate(request: EngineRequest, events: EngineEvents, onDelta: (String) -> Unit): EngineReply {
         val model = ensure(request, events)
-        val turns = request.history + request.turn.copy(
-            content = request.attachments.filter { it.capability == ModelCapability.TEXT }
-                .joinToString("") { File(it.path).readText().take(request.settings.maxTextAttachmentCharacters) + "\n\n" } + request.turn.content
-        )
         val template = model.applyChatTemplate(
-            genieMessages(request.systemPrompt, turns),
+            genieMessages(request.systemPrompt, request.turnsWithText()),
             request.tools.takeIf { it.isNotEmpty() }?.let(::openAiToolsJson),
             false
         ).getOrThrow()

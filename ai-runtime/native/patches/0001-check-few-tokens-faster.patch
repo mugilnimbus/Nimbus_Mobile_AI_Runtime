@@ -1,0 +1,322 @@
+diff --git a/ggml/src/ggml-hexagon/htp/hvx-mm-kernels-tiled.h b/ggml/src/ggml-hexagon/htp/hvx-mm-kernels-tiled.h
+index 4535b7910..f34968513 100644
+--- a/ggml/src/ggml-hexagon/htp/hvx-mm-kernels-tiled.h
++++ b/ggml/src/ggml-hexagon/htp/hvx-mm-kernels-tiled.h
+@@ -1610,6 +1610,133 @@ static void tiled_vec_dot_q8_0_32x2_packed(const uint32_t n, void * restrict s0,
+     store_row(s1, valid_rows, v_sum_float_c1, sz1);
+ }
+ 
++// Several activation columns against one tile row: the weights are unpacked once for all columns.
++// nc is a compile-time constant at every call, so the column loops unroll completely.
++// The sums stay in sf: these loops can run out of registers, and a qf32 register that is saved to
++// the stack loses its extra precision bits on v79 and later.
++static inline __attribute__((always_inline)) void tiled_vec_dot_q4_0_32xn_packed(const uint32_t nc, const uint32_t n, void * const * restrict s, const void * restrict vx, const uint8_t * restrict y, size_t y_stride, uint32_t valid_rows, const void * restrict sz, hvx_tiled_store_row_fn_t store_row) {
++    const uint8_t * restrict tile_ptr = vx;
++    HVX_Vector v_sum[4];
++    #pragma unroll
++    for (uint32_t c = 0; c < nc; c++) {
++        v_sum[c] = Q6_V_vzero();
++    }
++    const HVX_Vector i8      = Q6_Vb_vsplat_R(8);
++    const HVX_Vector mask_h4 = Q6_Vb_vsplat_R(0x0F);
++
++    const uint32_t n_pairs = n / 64;
++    for (uint32_t p = 0; p < n_pairs; p++) {
++        const HVX_Vector * restrict vp = (const HVX_Vector *) (tile_ptr + p * 1152u);
++        HVX_Vector v_prev = vp[4];
++        #pragma unroll
++        for (uint32_t half = 0; half < 2; half++) {
++            const uint8_t * restrict ya = y + (p * 2u + half) * 1152u;
++            HVX_Vector v_s[4];
++            #pragma unroll
++            for (uint32_t c = 0; c < nc; c++) {
++                v_s[c] = Q6_V_vzero();
++            }
++            #pragma unroll
++            for (int i = 0; i < 4; i++) {
++                HVX_Vector v_src;
++                if (half == 0) {
++                    v_src = vp[i];
++                } else {
++                    const HVX_Vector v_next = vp[5 + i];
++                    v_src  = Q6_V_valign_VVR(v_next, v_prev, 64);
++                    v_prev = v_next;
++                }
++                const HVX_Vector v_W0 = Q6_Vb_vsub_VbVb(Q6_V_vand_VV(v_src, mask_h4), i8);
++                const HVX_Vector v_W1 = Q6_Vb_vsub_VbVb(Q6_Vub_vlsr_VubR(v_src, 4), i8);
++                #pragma unroll
++                for (uint32_t c = 0; c < nc; c++) {
++                    const HVX_Vector * restrict va = (const HVX_Vector *) (ya + c * y_stride);
++                    v_s[c] = Q6_Vw_vrmpyacc_VwVbVb(v_s[c], v_W0, va[i * 2 + 0]);
++                    v_s[c] = Q6_Vw_vrmpyacc_VwVbVb(v_s[c], v_W1, va[i * 2 + 1]);
++                }
++            }
++            const HVX_Vector v_scale_w = half == 0 ? vp[4] : Q6_V_vror_VR(v_prev, 64);
++            #pragma unroll
++            for (uint32_t c = 0; c < nc; c++) {
++                const HVX_Vector * restrict va = (const HVX_Vector *) (ya + c * y_stride);
++                const HVX_Vector v_sc = hvx_vec_mul_f16_f16_to_f32_lower32(v_scale_w, va[8]);
++                v_sum[c] = hvx_vec_add_f32_f32(v_sum[c], hvx_vec_mul_f32_f32(Q6_Vsf_equals_Vw(v_s[c]), v_sc));
++            }
++        }
++    }
++
++    #pragma unroll
++    for (uint32_t c = 0; c < nc; c++) {
++        store_row(s[c], valid_rows, v_sum[c], sz);
++    }
++}
++
++static inline __attribute__((always_inline)) void tiled_vec_dot_q8_0_32xn_packed(const uint32_t nc, const uint32_t n, void * const * restrict s, const void * restrict vx, const uint8_t * restrict y, size_t y_stride, uint32_t valid_rows, const void * restrict sz, hvx_tiled_store_row_fn_t store_row) {
++    const uint8_t * restrict tile_ptr = vx;
++    HVX_Vector v_sum[4];
++    #pragma unroll
++    for (uint32_t c = 0; c < nc; c++) {
++        v_sum[c] = Q6_V_vzero();
++    }
++
++    const uint32_t n_pairs = n / 64;
++    for (uint32_t p = 0; p < n_pairs; p++) {
++        const HVX_Vector * restrict vp = (const HVX_Vector *) (tile_ptr + p * 2176u);
++        HVX_Vector v_prev = vp[8];
++        #pragma unroll
++        for (uint32_t half = 0; half < 2; half++) {
++            const uint8_t * restrict ya = y + (p * 2u + half) * 1152u;
++            HVX_Vector v_s[4];
++            #pragma unroll
++            for (uint32_t c = 0; c < nc; c++) {
++                v_s[c] = Q6_V_vzero();
++            }
++            #pragma unroll
++            for (int g = 0; g < 8; g++) {
++                HVX_Vector v_w;
++                if (half == 0) {
++                    v_w = vp[g];
++                } else {
++                    const HVX_Vector v_next = vp[9 + g];
++                    v_w    = Q6_V_valign_VVR(v_next, v_prev, 64);
++                    v_prev = v_next;
++                }
++                #pragma unroll
++                for (uint32_t c = 0; c < nc; c++) {
++                    const HVX_Vector * restrict va = (const HVX_Vector *) (ya + c * y_stride);
++                    v_s[c] = Q6_Vw_vrmpyacc_VwVbVb(v_s[c], v_w, va[g]);
++                }
++            }
++            const HVX_Vector v_scale_w = half == 0 ? vp[8] : Q6_V_vror_VR(v_prev, 64);
++            #pragma unroll
++            for (uint32_t c = 0; c < nc; c++) {
++                const HVX_Vector * restrict va = (const HVX_Vector *) (ya + c * y_stride);
++                const HVX_Vector v_sc = hvx_vec_mul_f16_f16_to_f32_lower32(v_scale_w, va[8]);
++                v_sum[c] = hvx_vec_add_f32_f32(v_sum[c], hvx_vec_mul_f32_f32(Q6_Vsf_equals_Vw(v_s[c]), v_sc));
++            }
++        }
++    }
++
++    #pragma unroll
++    for (uint32_t c = 0; c < nc; c++) {
++        store_row(s[c], valid_rows, v_sum[c], sz);
++    }
++}
++
++typedef void (*hvx_tiled_vec_dot_xn_fn_t)(const uint32_t n, void * const * restrict s, const void * restrict vx, const uint8_t * restrict y, size_t y_stride, uint32_t valid_rows, const void * restrict sz, hvx_tiled_store_row_fn_t store_row);
++
++#define TILED_VEC_DOT_XN(type, nc)                                                                                     \
++static __attribute__((noinline)) void tiled_vec_dot_##type##_32x##nc##_packed(const uint32_t n, void * const * restrict s, \
++        const void * restrict vx, const uint8_t * restrict y, size_t y_stride, uint32_t valid_rows,                    \
++        const void * restrict sz, hvx_tiled_store_row_fn_t store_row) {                                                \
++    tiled_vec_dot_##type##_32xn_packed(nc, n, s, vx, y, y_stride, valid_rows, sz, store_row);                          \
++}
++
++TILED_VEC_DOT_XN(q4_0, 3)
++TILED_VEC_DOT_XN(q4_0, 4)
++TILED_VEC_DOT_XN(q8_0, 3)
++TILED_VEC_DOT_XN(q8_0, 4)
++
+ static void tiled_vec_dot_q5_0_32x1(const uint32_t n, void * restrict s, const void * restrict vx, const void * restrict vy, uint32_t valid_rows, const void * restrict sz, hvx_tiled_store_row_fn_t store_row) {
+     const uint8_t * restrict tile_ptr = vx;
+     const uint8_t * restrict y_q = vy;
+diff --git a/ggml/src/ggml-hexagon/htp/matmul-hvx.c b/ggml/src/ggml-hexagon/htp/matmul-hvx.c
+index 34ef0add4..6ef2f269f 100644
+--- a/ggml/src/ggml-hexagon/htp/matmul-hvx.c
++++ b/ggml/src/ggml-hexagon/htp/matmul-hvx.c
+@@ -51,6 +51,12 @@ struct htp_mm_context {
+          const void * restrict vy0, const void * restrict vy1, uint32_t valid_rows,
+          const void * restrict sz0, const void * restrict sz1, hvx_tiled_store_row_fn_t store_row);
+ 
++    // Three and four columns at once. NULL when the weight type has no such kernel.
++    hvx_tiled_vec_dot_xn_fn_t vec_dot_32x3;
++    hvx_tiled_vec_dot_xn_fn_t vec_dot_32x4;
++    hvx_tiled_vec_dot_xn_fn_t vec_dot_32x3_nx[HTP_OP_MAX_OUTPUTS];
++    hvx_tiled_vec_dot_xn_fn_t vec_dot_32x4_nx[HTP_OP_MAX_OUTPUTS];
++
+     hvx_tiled_store_row_fn_t store_row;
+     hvx_flat_store_1x1_fn_t  flat_store_1x1;
+     hvx_flat_store_2x1_fn_t  flat_store_2x1;
+@@ -117,6 +123,94 @@ struct htp_mm_context {
+     uint32_t vtcm_dst_size_per_hvx;
+ };
+ 
++// Most activation rows that the prefetching loop below takes.
++#define HVX_MM_FEW_ROWS 8
++
++struct hvx_mm_few_rows {
++    dma_addr_t     w_addr;            // weights, first tile row of the matrix
++    uint32_t       tile_size;
++    uint32_t       aligned_tile_size;
++    uint32_t       n_k_tiles;
++    uint32_t       n_prefetch;
++    uint32_t       ct_start;
++    uint32_t       ct_end;
++    uint32_t       ne0;
++    uint32_t       ne10;
++    const uint8_t * act;
++    size_t         act_stride;
++    uint32_t       act_nrows;
++    uint8_t *      vtcm_w;            // n_prefetch tile rows
++    uint8_t *      vtcm_dst;          // 32 * 128 bytes
++    dma_addr_t     dst_addr;
++    size_t         dst_row_size;
++    uint32_t       dst_elem_size;
++    const float *  scale;
++    uint32_t       scale_ct_stride;
++    hvx_tiled_store_row_fn_t store_row;
++    void (*x1)(const uint32_t, void * restrict, const void * restrict, const void * restrict, uint32_t, const void * restrict, hvx_tiled_store_row_fn_t);
++    void (*x2)(const uint32_t, void * restrict, void * restrict, const void * restrict, const void * restrict, const void * restrict, uint32_t, const void * restrict, const void * restrict, hvx_tiled_store_row_fn_t);
++    hvx_tiled_vec_dot_xn_fn_t x3;
++    hvx_tiled_vec_dot_xn_fn_t x4;
++};
++
++// Weights stream in and results stream out while the tile rows are computed. The queue is first in,
++// first out: after the first `depth` tile rows, each weight row has one result row ahead of it.
++static void hvx_mm_tiled_few_rows(dma_queue * dma_q, struct htp_thread_trace * tr, const struct hvx_mm_few_rows * a) {
++    const uint32_t depth       = MIN(a->n_prefetch, 32u / a->act_nrows);
++    const uint32_t row_stride  = a->n_k_tiles * a->tile_size;
++    const uint32_t vtcm_stride = a->n_k_tiles * a->aligned_tile_size;
++    const size_t   slot_bytes  = (size_t) a->act_nrows * 128;
++
++    uint32_t push_ct = a->ct_start;
++    for (uint32_t d = 0; d < depth && push_ct < a->ct_end; d++, push_ct++) {
++        dma_queue_push(dma_q, dma_make_data(a->vtcm_w + d * vtcm_stride, a->w_addr + (dma_addr_t) push_ct * row_stride),
++                       a->aligned_tile_size, a->tile_size, a->tile_size, a->n_k_tiles);
++    }
++
++    uint32_t slot = 0;
++    for (uint32_t ct = a->ct_start; ct < a->ct_end; ct++) {
++        if (ct - a->ct_start >= depth) {
++            dma_queue_pop(dma_q); // the result row that used this slot
++        }
++        const uint8_t * w_tile = (void *) dma_queue_pop(dma_q).dst;
++        const float * sz = a->scale ? (a->scale + (size_t) ct * a->scale_ct_stride) : NULL;
++        const uint32_t valid_rows = MIN(32u, a->ne0 - ct * 32);
++        uint8_t * out = a->vtcm_dst + slot * slot_bytes;
++        slot = slot + 1 == depth ? 0 : slot + 1;
++
++        htp_trace_event_start(tr, HTP_TRACE_EVT_HVX_COMP, ct);
++        uint32_t r = 0;
++        while (r < a->act_nrows) {
++            const uint32_t left = a->act_nrows - r;
++            const uint8_t * y = a->act + r * a->act_stride;
++            void * s[4] = { out + r * 128, out + (r + 1) * 128, out + (r + 2) * 128, out + (r + 3) * 128 };
++            if (left >= 4 && a->x4) {
++                a->x4(a->ne10, s, w_tile, y, a->act_stride, valid_rows, sz, a->store_row);
++                r += 4;
++            } else if (left == 3 && a->x3) {
++                a->x3(a->ne10, s, w_tile, y, a->act_stride, valid_rows, sz, a->store_row);
++                r += 3;
++            } else if (left >= 2) {
++                a->x2(a->ne10, s[0], s[1], w_tile, y, y + a->act_stride, valid_rows, sz, sz, a->store_row);
++                r += 2;
++            } else {
++                a->x1(a->ne10, s[0], w_tile, y, valid_rows, sz, a->store_row);
++                r += 1;
++            }
++        }
++        htp_trace_event_stop(tr, HTP_TRACE_EVT_HVX_COMP, ct);
++
++        dma_queue_push(dma_q, dma_make_data(a->dst_addr + (dma_addr_t) ct * 32 * a->dst_elem_size, out),
++                       a->dst_row_size, 128, (size_t) valid_rows * a->dst_elem_size, a->act_nrows);
++        if (push_ct < a->ct_end) {
++            dma_queue_push(dma_q, dma_make_data(w_tile, a->w_addr + (dma_addr_t) push_ct * row_stride),
++                           a->aligned_tile_size, a->tile_size, a->tile_size, a->n_k_tiles);
++            push_ct++;
++        }
++    }
++    dma_queue_flush(dma_q);
++}
++
+ static void hvx_mm_2d_tiled(const htp_thread_t * th, unsigned int nth, unsigned int ith, void * data) {
+     htp_matmul_preamble;
+ 
+@@ -156,6 +250,19 @@ static void hvx_mm_2d_tiled(const htp_thread_t * th, unsigned int nth, unsigned
+         return;
+     }
+ 
++    if (act_nrows <= HVX_MM_FEW_ROWS) {
++        const struct hvx_mm_few_rows a = {
++            .w_addr = src0_row, .tile_size = tile_size, .aligned_tile_size = aligned_tile_size, .n_k_tiles = n_k_tiles_w,
++            .n_prefetch = n_prefetch, .ct_start = ct_start, .ct_end = MIN(ct_end, (ne0 + 31) / 32), .ne0 = ne0, .ne10 = ne10,
++            .act = act_data, .act_stride = act_stride, .act_nrows = act_nrows, .vtcm_w = vtcm_src0_ptr, .vtcm_dst = vtcm_dst_ptr,
++            .dst_addr = dst->data + (dma_addr_t) cur_m_start * dst_row_size, .dst_row_size = dst_row_size, .dst_elem_size = dst_elem_size,
++            .scale = mmctx->vtcm_scale, .scale_ct_stride = mmctx->scale_ct_stride, .store_row = mmctx->store_row,
++            .x1 = mmctx->vec_dot_32x1, .x2 = mmctx->vec_dot_32x2, .x3 = mmctx->vec_dot_32x3, .x4 = mmctx->vec_dot_32x4,
++        };
++        hvx_mm_tiled_few_rows(dma_q, tr, &a);
++        return;
++    }
++
+     dma_queue_push(dma_q, dma_make_data(vtcm_src0_ptr, src0_row + (dma_addr_t) ct_start * tile_row_stride),
+                    aligned_tile_size, tile_size, tile_size, n_k_tiles_w);
+ 
+@@ -389,6 +496,17 @@ static void hvx_mm_nx_2d_tiled(const htp_thread_t * th, unsigned int nth, unsign
+             }
+             const size_t copy_bytes = (size_t) (MIN(end_row, dst->ne[0]) - start_row) * dst_elem_size;
+             dma_sync_write(dma_q, dst->data + (size_t) start_row * dst_elem_size, vtcm_dst_ptr, copy_bytes);
++        } else if (act_nrows <= HVX_MM_FEW_ROWS) {
++            const struct hvx_mm_few_rows a = {
++                .w_addr = src_w_row, .tile_size = tile_size, .aligned_tile_size = aligned_tile_size, .n_k_tiles = n_k_tiles_w,
++                .n_prefetch = n_prefetch, .ct_start = ct_start, .ct_end = MIN(ct_end, (dst->ne[0] + 31) / 32), .ne0 = dst->ne[0], .ne10 = ne10,
++                .act = act_data, .act_stride = act_stride, .act_nrows = act_nrows, .vtcm_w = vtcm_weight_ptr, .vtcm_dst = vtcm_dst_ptr,
++                .dst_addr = dst->data, .dst_row_size = dst_row_size, .dst_elem_size = dst_elem_size,
++                .scale = w_scale_base, .scale_ct_stride = w_scale_ct_stride, .store_row = store_row,
++                .x1 = mmctx->vec_dot_32x1_nx[widx], .x2 = mmctx->vec_dot_32x2_nx[widx],
++                .x3 = mmctx->vec_dot_32x3_nx[widx], .x4 = mmctx->vec_dot_32x4_nx[widx],
++            };
++            hvx_mm_tiled_few_rows(dma_q, tr, &a);
+         } else {
+             dma_queue_push(dma_q, dma_make_data(vtcm_weight_ptr, src_w_row + (dma_addr_t) ct_start * tile_row_stride),
+                            aligned_tile_size, tile_size, tile_size, n_k_tiles_w);
+@@ -1707,11 +1825,15 @@ static void hvx_mm_id_nx_tiled(const htp_thread_t * th, unsigned int nth, unsign
+ 
+ static int hvx_mm_init_tiled_vec_dot(struct htp_mm_context * mmctx, enum htp_data_type type, uint32_t ne00) {
+     const bool packed = htp_mm_hvx_use_packed_tiles(type, ne00);
++    mmctx->vec_dot_32x3 = NULL;
++    mmctx->vec_dot_32x4 = NULL;
+     switch (type) {
+         case HTP_TYPE_Q4_0:
+             mmctx->type         = "q4_0_tiled-f32";
+             mmctx->vec_dot_32x1 = packed ? tiled_vec_dot_q4_0_32x1_packed : tiled_vec_dot_q4_0_32x1;
+             mmctx->vec_dot_32x2 = packed ? tiled_vec_dot_q4_0_32x2_packed : tiled_vec_dot_q4_0_32x2;
++            mmctx->vec_dot_32x3 = packed ? tiled_vec_dot_q4_0_32x3_packed : NULL;
++            mmctx->vec_dot_32x4 = packed ? tiled_vec_dot_q4_0_32x4_packed : NULL;
+             return 0;
+         case HTP_TYPE_Q4_1:
+         case HTP_TYPE_Q4_K:
+@@ -1723,6 +1845,8 @@ static int hvx_mm_init_tiled_vec_dot(struct htp_mm_context * mmctx, enum htp_dat
+             mmctx->type         = "q8_0_tiled-f32";
+             mmctx->vec_dot_32x1 = packed ? tiled_vec_dot_q8_0_32x1_packed : tiled_vec_dot_q8_0_32x1;
+             mmctx->vec_dot_32x2 = packed ? tiled_vec_dot_q8_0_32x2_packed : tiled_vec_dot_q8_0_32x2;
++            mmctx->vec_dot_32x3 = packed ? tiled_vec_dot_q8_0_32x3_packed : NULL;
++            mmctx->vec_dot_32x4 = packed ? tiled_vec_dot_q8_0_32x4_packed : NULL;
+             return 0;
+         case HTP_TYPE_Q5_0:
+             mmctx->type         = "q5_0_tiled-f32";
+@@ -2438,6 +2562,8 @@ int hvx_mm_matmul_nx(struct htp_ops_context * octx) {
+         }
+         mmctx->vec_dot_32x1_nx[p] = mmctx->vec_dot_32x1;
+         mmctx->vec_dot_32x2_nx[p] = mmctx->vec_dot_32x2;
++        mmctx->vec_dot_32x3_nx[p] = mmctx->vec_dot_32x3;
++        mmctx->vec_dot_32x4_nx[p] = mmctx->vec_dot_32x4;
+     }
+ 
+     const uint32_t qk = HTP_MM_ACT_BLOCK_K;

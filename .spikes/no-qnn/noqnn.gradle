@@ -1,0 +1,2 @@
+allprojects { p -> p.plugins.withId("com.android.application") {
+  p.android.packaging.jniLibs.excludes.addAll(["**/libQnn*.so","**/libPlatformValidatorShared.so","**/libhta_hexagon*.so","**/lib*alculator*.so","**/libgeniex_plugin_qairt.so"]) } }
