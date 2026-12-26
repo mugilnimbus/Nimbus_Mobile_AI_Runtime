@@ -158,7 +158,7 @@ Another keyword fails with `UNSUPPORTED_OPTION`, and the message names it. The l
 
 ### Background use
 
-Nimbus AI answers for as long as your app stays connected, also when the person leaves your app. Android can still stop your app or Nimbus AI. For work without a visible screen, use a foreground service or an expedited job in your app, and expect `SERVER_STOPPED`.
+Nimbus AI answers for as long as your app stays connected. But when the person leaves your app, Android can pause **your** app within seconds. The events then wait until your app runs again, and too many waiting events can end the request. If an answer must finish while your app is hidden, run a foreground service in your app before the person leaves.
 
 ## Events
 
@@ -293,7 +293,7 @@ oneway interface INimbusCallback {
 5. If access is missing, start `com.nimbus.ai.action.ALLOW_APP` with `setPackage("com.nimbus.ai.runtime")` and `startActivityForResult`. Put the permissions in the string array extra `permissions` and your reason, at most 200 characters, in `reason`. The result holds the string array `granted`.
 6. Call `respond` with a new UUID as `requestId`. Then write the JSON into the pipe on another thread, and close your end. If you write before the call, a full pipe (about 64 KB) blocks your app.
 7. Check `requestId` and `sequence` on each event.
-8. Watch the service with `linkToDeath`. A dead service sends no final event. After `onBindingDied`, for example after an update of Nimbus AI, unbind and bind again.
+8. Watch the service with `linkToDeath`. A dead service sends no final event. Unbind and bind again yourself: some phones refuse the automatic restart. Do the same after `onBindingDied`, for example after an update of Nimbus AI.
 9. Unbind when you no longer need the model.
 
 `respond` and `embed` return at once. Errors arrive as a `failed` event, not as an exception.

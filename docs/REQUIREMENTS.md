@@ -58,7 +58,7 @@ Nimbus AI is a private LLM server for Android. It runs one model on the phone's 
 | AC-005.1 | US-005 | Nimbus AI is installed and not running | An allowed app sends a request | Android starts Nimbus AI and the answer arrives, with no screen shown |
 | AC-005.2 | US-005 | Another app has the Nimbus AI package name but a different key | The SDK connects | The SDK refuses with `UNTRUSTED_SERVER` and sends no content |
 | AC-005.3 | US-005 | The phone blocks background starts of Nimbus AI | An allowed app sends a request | The SDK reports `CANNOT_START` within 10 s, and does not wait without an end |
-| AC-005.4 | US-005 | An answer is running | The person leaves the client app | The answer continues for as long as the client stays connected |
+| AC-005.4 | US-005 | An answer is running, and the client app has a foreground service | The person leaves the client app for 5 minutes | The answer continues and completes |
 | AC-006.1 | US-006 | An app has no access | It sends a request | It fails with `ACCESS_REQUIRED`, and no model loads |
 | AC-006.2 | US-006 | An app has a running request | The person removes its access | The request ends within 2 s with `ACCESS_REQUIRED`, and its cache is deleted |
 | AC-006.3 | US-006 | An app was allowed | It is reinstalled with a different key | It has no access. An update with a key rotation that Android accepts keeps the access |
