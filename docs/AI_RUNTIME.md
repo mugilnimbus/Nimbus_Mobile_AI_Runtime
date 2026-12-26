@@ -63,7 +63,7 @@ Model downloads, imports, capabilities, storage checks, SHA-256 verification, GP
 
 Runtime 4.0 exposes every supported LiteRT-LM loading/conversation control and every Runtime orchestration bound that is safe to vary: text/vision/audio component backends, context (up to 16K in the UI), maximum output, temperature, Top P, Top K, seed, Gemma MTP, thinking and budget, response-format support, prefill-preface behavior, image count, attachment size/text bounds, request timeout, queued requests, global/per-client sessions, native-history rotation/retention, and warm-engine retention. Native decoding workers remain visibly fixed at one because the shared mobile engine is serialized. **Restore all Runtime defaults** resets the complete persisted profile.
 
-The curated download catalog contains Gemma 4 E2B and Gemma 4 E4B. E4B gives better answers, runs slower and needs a phone with 12 GB of memory or more. The standard Nimbus AI remains application-neutral and can still import compatible `.litertlm` bundles, and Venusta's assistant and invoice sessions use the model that is active here.
+The curated download catalog contains Gemma 4 E2B and Gemma 4 E4B. E4B gives better answers, runs slower and needs a phone with 12 GB of memory or more. On such a phone Models marks E4B as recommended, and on a smaller phone E2B. The recommended model is the default when the person did not choose one. The standard Nimbus AI remains application-neutral and can still import compatible `.litertlm` bundles, and Venusta's assistant and invoice sessions use the model that is active here.
 
 Every completed stream includes estimated prompt/output/context tokens, model ID/name, backend and elapsed generation time. Nimbus AI monitoring exposes the same safe operational values without logging prompt or response text. Connected applications may present those fields as their own session-telemetry view.
 
@@ -89,6 +89,16 @@ Nimbus AI source and the Binder contract live in this repository. Clone [Venusta
 
 Each script runs its own unit tests, Android lint, and debug assembly. Nimbus AI publishes `com.nimbus.mobile:nimbus-ai-contract:1.0.0` into the `.packages` folder beside both repositories before Finance resolves it. Normal builds omit `-NoVersionBump` and advance that application's version automatically. Each script stages versioned APKs and checksums in its repository's ignored `var/dist/` folder, ready to attach to a GitHub Release.
 
-## NPU backend
+## Engine, endings and memory
 
-With the "Gemma 4 E2B · NPU pack" installed, Auto runs Gemma 4 E2B text turns on the Snapdragon Hexagon NPU with the model's MTP draft. The Snapdragon 8 Elite uses Nimbus AI's own llama.cpp build ([ai-runtime/native](../ai-runtime/native/README.md)); other chips use Qualcomm GenieX 0.13.0. A turn stays on LiteRT-LM when it carries an image or audio, when thinking is on, when its reply schema uses a keyword the grammar converter does not support, or after the NPU has crashed the runtime once. Only one engine is loaded at a time. Each NPU turn sends the whole session history; the engine keeps its KV cache, so a follow-up reads only the new tokens. A reply schema becomes a GBNF grammar (`JsonSchemaGrammar`).
+| Topic | Behavior |
+|---|---|
+| Engine | LiteRT-LM runs text, images and audio. Auto uses the GPU, with the CPU as the fallback |
+| Reply schema | LiteRT-LM decodes only replies that match it. It applies when the chat has no tools |
+| Cut-off answer | The finish reason is `length`. LiteRT-LM reports a normal end, so Nimbus AI compares the token counts with the limits |
+| Idle model | It leaves memory after 5 minutes. It also leaves about 1 minute after the last Binder app disconnects, unless the person loaded it by hand |
+| Apps on the local endpoint | HTTP shows no connection, so only the idle time applies |
+| Low memory | An idle model leaves memory when Android reports low memory, or when available memory falls by 1 GB. A load that does not fit fails with `NOT_ENOUGH_MEMORY` |
+| Control marks in client text | A zero-width space breaks them, so they stay plain text |
+| After an unload | The chat is rebuilt from its history, with its newest attachments: at most 12 MB and the number of images per request. The model is told when an older attachment is gone |
+| Two chats | The engine holds one chat. Another chat is rebuilt from its history, about 2 s for 1,500 tokens |

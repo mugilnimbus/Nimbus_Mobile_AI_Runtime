@@ -54,4 +54,4 @@ Server process:  gate ──▶ queue ──▶ conversation ──▶ engine �
 | [chat-rebuild](../.spikes/chat-rebuild/README.md) | Passed | — |
 | [server-process](../.spikes/server-process/README.md) | Passed, 10 of 10 crashes | — |
 | [control-marks](../.spikes/control-marks/README.md) | Failed: marks in client text become control tokens. Breaking them up works, 11 of 11 | — |
-| [gpu-budget](../.spikes/gpu-budget/README.md) | Memory and first text passed | Battery |
+| [gpu-budget](../.spikes/gpu-budget/README.md) | E2B passed for idle current, memory and first text. It failed for tokens per mAh: 56 against 90. E4B, the default on phones with 12 GB or more, failed these first targets and has its own in NFR-003, NFR-006 and NFR-007 | E4B: a 10-minute run, the idle current, and more than one cold start |

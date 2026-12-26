@@ -15,7 +15,6 @@
 **/.externalNativeBuild/
 **/.cxx/
 /captures/
-/ai-runtime/native/out/
 
 # Credentials, local tools and runtime state
 # Root-only data/models rules must not hide source packages named data.

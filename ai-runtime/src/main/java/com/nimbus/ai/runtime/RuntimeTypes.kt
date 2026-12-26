@@ -7,8 +7,7 @@ import org.json.JSONObject
 
 /** EMBEDDING marks a model that turns text into vectors; it is never a chat model. */
 enum class ModelCapability { TEXT, VISION, AUDIO, EMBEDDING }
-/** NPU runs text on the Snapdragon Hexagon NPU through GenieX; it needs the model's NPU pack. */
-enum class RuntimeBackend { AUTO, NPU, GPU, CPU }
+enum class RuntimeBackend { AUTO, GPU, CPU }
 enum class RuntimePhase { IDLE, LOADING, READY, GENERATING, ERROR }
 
 data class InstalledModel(
@@ -21,12 +20,9 @@ data class InstalledModel(
     val contextWindow: Int,
     val license: String,
     val source: String,
-    /** For an NPU pack: the chat model whose text turns it runs. Never a chat model itself. */
+    /** Set only for an NPU pack from version 1.2 or earlier. Nothing uses it now; the person can remove it. */
     val accelerates: String? = null
 )
-
-/** A second file that a catalog model needs, fetched after the main file. */
-data class CatalogCompanion(val fileName: String, val url: String, val bytes: Long, val sha256: String)
 
 data class CatalogModel(
     val id: String,
@@ -40,8 +36,6 @@ data class CatalogModel(
     val source: String,
     val sha256: String? = null,
     val deviceNote: String,
-    val accelerates: String? = null,
-    val companion: CatalogCompanion? = null,
     val fileExtension: String = ".litertlm"
 )
 
@@ -71,7 +65,7 @@ data class RuntimeSettings(
     val enableMtp: Boolean = true,
     val keepWarm: Boolean = true,
     /** Unload the engine after this many minutes without requests; 0 keeps it loaded. */
-    val idleUnloadMinutes: Int = 10,
+    val idleUnloadMinutes: Int = 5,
     val maxImages: Int = 4,
     val maxOpenSessions: Int = 12,
     val maxSessionsPerClient: Int = 4,
@@ -110,7 +104,9 @@ class RuntimeSettingsStore(context: Context) {
         systemPrompt = prefs.getString("system_prompt", RuntimeSettings().systemPrompt)!!,
         enableMtp = prefs.getBoolean("mtp", true),
         keepWarm = prefs.getBoolean("keep_warm", true),
-        idleUnloadMinutes = prefs.getInt("idle_unload_minutes", 10).coerceIn(0, 240),
+        idleUnloadMinutes = storedIdleMinutes(
+            prefs.getInt("idle_unload_minutes", defaults.idleUnloadMinutes), prefs.getInt("idle_default_version", 0)
+        ).coerceIn(0, 240),
         maxImages = prefs.getInt("max_images", 4).coerceIn(1, 4),
         maxOpenSessions = prefs.getInt("max_open_sessions", 12).coerceIn(1, 32),
         maxSessionsPerClient = prefs.getInt("max_sessions_per_client", 4).coerceIn(1, 16),
@@ -156,6 +152,7 @@ class RuntimeSettingsStore(context: Context) {
             .putBoolean("prefill_preface", value.prefillPrefaceOnInit)
             .putBoolean("response_format", value.enableResponseFormat)
             .putInt("context_default_version", CONTEXT_DEFAULT_VERSION)
+            .putInt("idle_default_version", IDLE_DEFAULT_VERSION)
             .apply()
     }
 
@@ -248,7 +245,9 @@ data class RuntimeGenerationResult(
     /** Tool calls the model wrote instead of, or after, its text. */
     val toolCalls: List<ToolCallItem> = emptyList(),
     /** Prompt tokens the engine reused from its cache. */
-    val cachedPromptTokens: Int = 0
+    val cachedPromptTokens: Int = 0,
+    /** The answer stopped at the output limit or at the end of the context, so it is not complete. */
+    val cutOff: Boolean = false
 )
 
 class RuntimeSessionException(val code: String, message: String) : IllegalStateException(message)
@@ -269,28 +268,6 @@ val publicModels = listOf(
         source = "litert-community/gemma-4-E2B-it-litert-lm",
         sha256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c",
         deviceNote = "Needs a recent high-memory phone and about 3 GB free"
-    ),
-    CatalogModel(
-        id = "gemma-4-e2b-it-npu",
-        title = "Gemma 4 E2B · NPU pack",
-        description = "Runs Gemma 4 E2B text on the Snapdragon NPU: answers start about three times sooner. " +
-            "Images and audio still use the Gemma 4 E2B model on the GPU.",
-        expectedBytes = 2_841_481_184L + 59_235_872L,
-        license = "Apache-2.0",
-        capabilities = setOf(ModelCapability.TEXT),
-        contextWindow = 32_768,
-        url = "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/gemma-4-E2B-it-Q4_0.gguf?download=true",
-        source = "ggml-org/gemma-4-E2B-it-GGUF",
-        sha256 = "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
-        deviceNote = "Snapdragon 8 Gen 2 or newer; needs Gemma 4 E2B installed too",
-        accelerates = "gemma-4-e2b-it",
-        companion = CatalogCompanion(
-            fileName = "gemma-4-e2b-it-npu-mtp.gguf",
-            url = "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/mtp-gemma-4-E2B-it-Q4_0.gguf?download=true",
-            bytes = 59_235_872L,
-            sha256 = "718d3a44057924d5840c65a0aeedf7929366adeeda92a2006955ccabaf645ef4"
-        ),
-        fileExtension = ".gguf"
     ),
     CatalogModel(
         id = "gemma-4-e4b-it",
@@ -320,19 +297,32 @@ val publicModels = listOf(
     )
 )
 
+/**
+ * The chat model for a phone with this much memory. Gemma 4 E4B finds more facts in long chats, and takes about
+ * 5.4 GB with 8K of context, so a phone with less than 12 GB gets E2B. Android reports less than the size on the
+ * box, because the hardware keeps a part: a 12 GB phone shows about 11 to 12 billion bytes.
+ */
+internal fun recommendedModelId(phoneMemoryBytes: Long): String =
+    if (phoneMemoryBytes >= 10_500_000_000L) "gemma-4-e4b-it" else "gemma-4-e2b-it"
+
+/** The default when the person did not choose one: the recommended model if it is installed, or else the first chat model. */
+internal fun automaticDefault(installed: List<InstalledModel>, recommendedId: String): InstalledModel? =
+    installed.filter { !it.isEmbedding && !it.isRetiredPack }.let { chat -> chat.firstOrNull { it.id == recommendedId } ?: chat.firstOrNull() }
+
+/** A downloaded chat model becomes the default, but it does not replace the recommended model. */
+internal fun downloadBecomesDefault(downloaded: InstalledModel, currentDefaultId: String?, recommendedId: String): Boolean =
+    !downloaded.isEmbedding && (currentDefaultId != recommendedId || downloaded.id == recommendedId)
+
 fun isCompatibleRuntimeModelName(name: String) = name.endsWith(".litertlm", ignoreCase = true)
 
-/** True for a catalog or installed NPU pack, which is never a chat model on its own. */
-val CatalogModel.isNpuPack get() = accelerates != null
-val InstalledModel.isNpuPack get() = accelerates != null
+/** True for an NPU pack that an earlier version installed. It is only listed, so the person can free its space. */
+val InstalledModel.isRetiredPack get() = accelerates != null
 
 /** Auto prefers GPU and falls back to CPU. A GPU driver abort cannot be caught in Kotlin,
  * so [GpuCrashGuard] switches AUTO to CPU on a phone where GPU crashed the runtime. */
 fun runtimeBackendOrder(backend: RuntimeBackend, capabilities: Set<ModelCapability>): List<RuntimeBackend> = when (backend) {
     RuntimeBackend.CPU -> listOf(RuntimeBackend.CPU)
     RuntimeBackend.GPU -> listOf(RuntimeBackend.GPU)
-    // An NPU engine serves text; the LiteRT-LM engine below serves what the NPU cannot.
-    RuntimeBackend.NPU -> listOf(RuntimeBackend.GPU, RuntimeBackend.CPU)
     // GPU first: on the reference phone it answers a 1,000-token prompt about 7x sooner and
     // uses about a quarter of the memory. CPU stays as the fallback when the GPU engine cannot start.
     RuntimeBackend.AUTO -> listOf(RuntimeBackend.GPU, RuntimeBackend.CPU)
@@ -345,56 +335,32 @@ fun runtimeBackendOrder(backend: RuntimeBackend, capabilities: Set<ModelCapabili
 internal fun gpuNeedsFullPrecision(modelId: String): Boolean = modelId == "gemma-4-e2b-it"
 
 /**
- * Whether one request runs on the NPU engine. Images and audio, a reply schema the grammar
- * converter cannot express, a missing NPU pack and a known NPU crash all keep it on LiteRT-LM.
- */
-fun runsOnNpu(choice: RuntimeBackend, packInstalled: Boolean, npuCrashed: Boolean, hasMedia: Boolean, schemaExpressible: Boolean): Boolean =
-    (choice == RuntimeBackend.AUTO || choice == RuntimeBackend.NPU) && packInstalled && !npuCrashed && !hasMedia && schemaExpressible
-
-/**
- * The most context a chat gets on the NPU. An engine's NPU buffers grow with the context, and HyperOS stops an
- * app whose buffers pass its limit. Each value is proven on the reference phone.
- */
-const val NIMBUS_NPU_CONTEXT_TOKENS = 8_192
-/** HyperOS stopped the app with GenieX at 16K (3.6 GB of NPU buffers), and has not at 4K (3.4 GB). */
-const val GENIEX_NPU_CONTEXT_TOKENS = 4_096
-
-/** The context a chat gets: the setting, but at most [npuContext] when the serving model's text runs on the NPU. */
-fun servingContextTokens(setting: Int, npuContext: Int?): Int = minOf(setting, npuContext ?: setting)
-
-/**
  * The model that answers every request: the loaded model, or the default model when none is
  * loaded. Apps never choose a model; the person chooses in Nimbus AI.
  */
 fun servingModel(loadedId: String?, default: InstalledModel?, installed: List<InstalledModel>): InstalledModel? =
-    installed.firstOrNull { it.id == loadedId && !it.isNpuPack && !it.isEmbedding }
+    installed.firstOrNull { it.id == loadedId && !it.isRetiredPack && !it.isEmbedding }
         ?: default?.takeIf { chosen -> installed.any { it.id == chosen.id } }
 
-/** Models in the order the Models screen lists them: the model that answers, its NPU pack, other chat models, then the rest. */
+/** Models in the order the Models screen lists them: the model that answers, other chat models, embeddings, then retired packs. */
 fun modelListOrder(installed: List<InstalledModel>, servingId: String?): List<InstalledModel> =
     installed.sortedBy { model ->
         when {
             model.id == servingId -> 0
-            model.isNpuPack && model.accelerates == servingId -> 1
-            !model.isNpuPack && !model.isEmbedding -> 2
-            model.isNpuPack -> 3
-            else -> 4
+            model.isRetiredPack -> 3
+            model.isEmbedding -> 2
+            else -> 1
         }
     }
 
-/**
- * Why an NPU pack is or is not used right now, for its card. Null when it runs the model in use;
- * otherwise the reason, naming the model in use or the engine setting.
- */
-fun npuPackIdleReason(pack: InstalledModel, serving: InstalledModel?, backend: RuntimeBackend): String? = when {
-    serving == null -> "No model is in use"
-    pack.accelerates != serving.id -> "${serving.name} is in use, and this pack runs only its own model"
-    backend == RuntimeBackend.GPU || backend == RuntimeBackend.CPU -> "Settings run text on the ${backend.name}"
-    else -> null
-}
-
 /** One app conversation, for the Home and Apps screens: which model answers it, and on which engine. */
 data class OpenChat(val clientName: String, val modelName: String, val engine: String?)
+
+private const val IDLE_DEFAULT_VERSION = 1
+
+/** Version 1.3 changed the default from 10 to 5 minutes. A stored 10 from an earlier version is the old default. */
+internal fun storedIdleMinutes(stored: Int, defaultVersion: Int): Int =
+    if (defaultVersion < IDLE_DEFAULT_VERSION && stored == 10) RuntimeSettings().idleUnloadMinutes else stored
 
 fun estimatedTokenCount(characters: Int): Int = ((characters.coerceAtLeast(0) + 3) / 4)
 

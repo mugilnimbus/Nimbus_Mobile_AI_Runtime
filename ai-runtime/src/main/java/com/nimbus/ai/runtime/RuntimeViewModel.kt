@@ -67,6 +67,9 @@ class RuntimeViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** The catalog model that suits this phone's memory. */
+    val recommendedModelId: String get() = store.recommendedId
+
     fun refresh() { _state.value = _state.value.copy(installed = store.installed(), active = store.active(), download = store.pending(), freeBytes = store.usableBytes) }
     fun notice(text: String?) { _state.value = _state.value.copy(notice = text) }
 
@@ -236,7 +239,7 @@ class RuntimeViewModel(application: Application) : AndroidViewModel(application)
             val pending = store.pending()
             if (pending != null && pending.status == DownloadManager.STATUS_SUCCESSFUL) {
                 _state.value = _state.value.copy(working = true, notice = "Verifying the downloaded model…")
-                store.finishDownload(pending).onSuccess { refresh(); notice(when { it.isEmbedding -> "${it.name} verified and ready for apps"; it.isNpuPack -> "${it.name} verified; text now runs on the NPU"; else -> "${it.name} verified and activated" }) }
+                store.finishDownload(pending).onSuccess { refresh(); notice(when { it.isEmbedding -> "${it.name} verified and ready for apps"; it.id == store.active()?.id -> "${it.name} verified. It is now the default model"; else -> "${it.name} verified. ${store.active()?.name} stays the default model" }) }
                     .onFailure {
                         refresh()
                         if (it is DownloadStillFinalizingException) {

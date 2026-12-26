@@ -65,13 +65,6 @@ jobs:
       - name: Run the unit tests
         run: ./gradlew --no-daemon :ai-runtime:testDebugUnitTest --dependency-verification=strict
 
-      # The app builds without this library and would then use GenieX, so a missing file must stop the release.
-      - name: Build the NPU engine
-        run: |
-          ai-runtime/native/build.sh
-          test -s ai-runtime/native/out/arm64-v8a/libnimbus_npu.so
-          test -s ai-runtime/native/out/arm64-v8a/libnimbus-htp-v79.so
-
       - name: Build the signed release APK
         env:
           KEYSTORE: ${{ secrets.NIMBUS_KEYSTORE_BASE64 }}

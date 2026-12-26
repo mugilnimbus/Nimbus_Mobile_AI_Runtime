@@ -1,0 +1,1 @@
+[{"op": "bind"}, {"op": "open", "chat": "a", "max": 32}, {"op": "send", "chat": "a", "label": "then the app leaves", "text": "Say hello."}, {"op": "unbind"}]

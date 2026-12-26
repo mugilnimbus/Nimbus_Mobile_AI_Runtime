@@ -31,7 +31,7 @@ class RuntimeModelContractTest {
 
     @Test
     fun `curated catalog contains the two verified Gemma chat models`() {
-        assertEquals(setOf("gemma-4-e2b-it", "gemma-4-e4b-it"), publicModels.filter { ModelCapability.TEXT in it.capabilities && !it.isNpuPack }.map { it.id }.toSet())
+        assertEquals(setOf("gemma-4-e2b-it", "gemma-4-e4b-it"), publicModels.filter { ModelCapability.TEXT in it.capabilities }.map { it.id }.toSet())
         val e4b = publicModels.single { it.id == "gemma-4-e4b-it" }
         assertEquals(3_486_040_064L, e4b.expectedBytes)
         assertTrue(e4b.expectedBytes < RuntimeModelStore.MAX_MODEL_BYTES)
@@ -43,6 +43,12 @@ class RuntimeModelContractTest {
         assertEquals(2_588_147_712L, gemma.expectedBytes)
         assertEquals("181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c", gemma.sha256)
         assertTrue(gemma.url.contains("/resolve/6b78abd019e61a1ca4cbe3b212d2c9ce8ff38a94/"))
+    }
+
+    @Test
+    fun `the catalog offers no NPU pack`() {
+        assertTrue(publicModels.none { "npu" in it.id.lowercase() || "npu" in it.title.lowercase() })
+        assertTrue(publicModels.all { it.fileExtension == ".litertlm" })
     }
 
     @Test

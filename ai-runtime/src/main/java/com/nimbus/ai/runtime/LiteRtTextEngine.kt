@@ -19,21 +19,22 @@ import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.ai.edge.litertlm.ToolCall
 import com.google.ai.edge.litertlm.tool
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Google LiteRT-LM on the GPU or CPU: text, images and audio. One engine serves every session;
- * each session keeps a native conversation, so a new turn reads only its own tokens.
+ * Google LiteRT-LM on the GPU or CPU: text, images and audio. One engine serves every session, and holds the
+ * native conversation of the newest one, so its next turn reads only its own tokens. Another session's
+ * conversation is built again from its history: LiteRT-LM needs 10 to 17 s to change between two open
+ * conversations of Gemma 4 E4B, and reads a usual chat again in about 2 s.
  */
 @OptIn(ExperimentalApi::class)
 internal class LiteRtTextEngine(private val context: Context) : TextEngine {
     /** One session's native conversation; [tokens] is what it holds, so a reused chat reports its cached prompt. */
-    private class NativeChat(val conversation: Conversation, val revision: Long, var turns: Int, var tokens: Int = 0)
+    private class NativeChat(val session: RuntimeSessionKey, val conversation: Conversation, val revision: Long, var turns: Int, var tokens: Int = 0)
 
-    private var engine: Engine? = null
+    @Volatile private var engine: Engine? = null
     private var identity: String? = null
     private var backendName = "GPU"
-    private val chats = ConcurrentHashMap<RuntimeSessionKey, NativeChat>()
+    @Volatile private var live: NativeChat? = null
 
     /** The profile of the loaded engine, so the session layer can keep it when it already covers a request. */
     var loadedProfile: EngineProfile? = null
@@ -46,21 +47,21 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
 
     override suspend fun generate(request: EngineRequest, events: EngineEvents, onDelta: (String) -> Unit): EngineReply {
         val active = ensureEngine(request, events)
-        val chat = chats[request.session]?.takeIf { it.revision == request.historyRevision && it.turns == request.history.size }
+        val chat = live?.takeIf { it.session == request.session && it.revision == request.historyRevision && it.turns == request.history.size }
             ?: run {
-                chats.remove(request.session)?.let { runCatching { it.conversation.close() } }
-                NativeChat(createConversation(active, request), request.historyRevision, request.history.size).also { chats[request.session] = it }
+                closeChat()
+                NativeChat(request.session, createConversation(active, request), request.historyRevision, request.history.size).also { live = it }
             }
         val message = when (request.turn.role) {
-            ROLE_TOOL_TURN -> if (request.turn.isNativeToolResult) toolMessage(request.turn) else Message.user(request.turn.content)
+            ROLE_TOOL_TURN -> if (request.turn.isNativeToolResult) toolMessage(request.turn) else Message.user(plainMarks(request.turn.content))
             else -> Message.user(Contents.of(request.attachments.map { attachment ->
                 when (attachment.capability) {
                     ModelCapability.VISION -> Content.ImageFile(attachment.path)
                     ModelCapability.AUDIO -> Content.AudioFile(attachment.path)
-                    ModelCapability.TEXT -> Content.Text(File(attachment.path).readText().take(request.settings.maxTextAttachmentCharacters))
+                    ModelCapability.TEXT -> Content.Text(File(attachment.path).readText().take(request.settings.maxTextAttachmentCharacters).let(::plainMarks))
                     ModelCapability.EMBEDDING -> throw RuntimeSessionException("INVALID_ATTACHMENT", "Embedding is not an attachment type")
                 }
-            } + Content.Text(request.turn.content)))
+            } + Content.Text(plainMarks(request.turn.content))))
         }
         val text = StringBuilder()
         val calls = mutableListOf<ToolCallItem>()
@@ -85,23 +86,25 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
             promptTokens = prompt,
             reusedPromptTokens = if (prompt != null) reused else 0,
             outputTokens = counted?.lastDecodeTokenCount,
+            cutOff = replyCutOff(counted?.lastDecodeTokenCount, request.settings.maxOutputTokens,
+                chat.tokens.takeIf { it > 0 }, loadedProfile?.contextTokens ?: request.profile.contextTokens, calls.isNotEmpty()),
             prefillTokensPerSecond = counted?.lastPrefillTokensPerSecond ?: 0.0,
             decodeTokensPerSecond = counted?.lastDecodeTokensPerSecond ?: 0.0
         )
     }
 
     override fun cancel(session: RuntimeSessionKey) {
-        chats[session]?.conversation?.cancelProcess()
+        live?.takeIf { it.session == session }?.conversation?.cancelProcess()
     }
 
     override fun forget(session: RuntimeSessionKey) {
-        chats.remove(session)?.let { runCatching { it.conversation.close() } }
+        if (live?.session == session) closeChat()
     }
 
-    /** Closes every native conversation; the engine stays loaded. */
-    fun forgetAll() {
-        chats.values.forEach { runCatching { it.conversation.close() } }
-        chats.clear()
+    /** Closes the native conversation; the engine stays loaded. */
+    private fun closeChat() {
+        live?.let { runCatching { it.conversation.close() } }
+        live = null
     }
 
     override suspend fun preload(request: EngineRequest, events: EngineEvents) {
@@ -109,7 +112,7 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
     }
 
     override fun release() {
-        forgetAll()
+        closeChat()
         engine?.close()
         engine = null
         identity = null
@@ -120,8 +123,8 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
     private fun createConversation(active: Engine, request: EngineRequest): Conversation =
         active.createConversation(
             ConversationConfig(
-                systemInstruction = Contents.of(request.systemPrompt),
-                initialMessages = request.history.map(::nativeMessage),
+                systemInstruction = Contents.of(plainMarks(request.systemPrompt)),
+                initialMessages = request.history.map { nativeMessage(it, request) },
                 tools = request.tools.map { spec -> tool(OpenApiToolSpec(spec)) },
                 // The client runs its own tools; the engine only returns the calls.
                 automaticToolCalling = false,
@@ -133,20 +136,31 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
             )
         )
 
-    private fun nativeMessage(item: RuntimeHistoryMessage): Message = when {
+    private fun nativeMessage(item: RuntimeHistoryMessage, request: EngineRequest): Message = when {
         item.role == RUNTIME_HISTORY_MODEL_ROLE && item.toolCalls.isNotEmpty() -> Message.model(
-            if (item.content.isBlank()) Contents.of(emptyList()) else Contents.of(item.content),
-            item.toolCalls.map { ToolCall(it.name, jsonObjectMap(it.argumentsJson)) },
+            if (item.content.isBlank()) Contents.of(emptyList()) else Contents.of(plainMarks(item.content)),
+            item.toolCalls.map { ToolCall(it.name, jsonObjectMap(plainJson(it.argumentsJson))) },
             emptyMap()
         )
-        item.role == RUNTIME_HISTORY_MODEL_ROLE -> Message.model(item.content)
+        item.role == RUNTIME_HISTORY_MODEL_ROLE -> Message.model(plainMarks(item.content))
         item.isNativeToolResult -> toolMessage(item)
         // Older text-only tool results already carry a <tool_result> envelope.
-        else -> Message.user(item.content)
+        item.media.isEmpty() -> Message.user(plainMarks(item.content))
+        else -> Message.user(Contents.of(item.media.map { nativeMedia(it, request) } + Content.Text(plainMarks(item.content))))
+    }
+
+    private fun nativeMedia(item: HistoryMedia, request: EngineRequest): Content {
+        val bytes = item.bytes?.takeIf { item.capability == ModelCapability.TEXT || item.capability in request.model.capabilities }
+            ?: return Content.Text(MISSING_MEDIA_NOTE)
+        return when (item.capability) {
+            ModelCapability.VISION -> Content.ImageBytes(bytes)
+            ModelCapability.AUDIO -> Content.AudioBytes(bytes)
+            else -> Content.Text(plainMarks(bytes.decodeToString()))
+        }
     }
 
     private fun toolMessage(item: RuntimeHistoryMessage): Message =
-        Message.tool(Contents.of(Content.ToolResponse(item.toolName!!, runCatching { MiniJson(item.content).parse() }.getOrNull() ?: item.content)))
+        Message.tool(Contents.of(Content.ToolResponse(item.toolName!!, plainJson(item.content).let { text -> runCatching { MiniJson(text).parse() }.getOrNull() ?: text })))
 
     /** Call only while holding the engine lock. Sessions keep their history across a reload. */
     private fun ensureEngine(request: EngineRequest, events: EngineEvents): Engine {
@@ -165,16 +179,16 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
         val loadStarted = System.currentTimeMillis()
         val gpu = GpuCrashGuard(context)
         val order = runtimeBackendOrder(settings.backend, enabled)
-            .let { if (settings.backend.picksLiteRtBackend) gpuAllowedOrder(it, gpu.consumeCrashMark()) else it }
+            .let { if (settings.backend == RuntimeBackend.AUTO) gpuAllowedOrder(it, gpu.consumeCrashMark()) else it }
         var lastError: Throwable? = null
         for (choice in order) {
             val (name, backend) = when (choice) {
                 RuntimeBackend.GPU -> "GPU" to Backend.GPU()
                 RuntimeBackend.CPU -> "CPU" to Backend.CPU()
-                RuntimeBackend.AUTO, RuntimeBackend.NPU -> error("AUTO and NPU must be resolved before engine initialisation")
+                RuntimeBackend.AUTO -> error("AUTO must be resolved before engine initialisation")
             }
             // A GPU driver abort kills the process before Kotlin can catch it; the mark survives it.
-            if (name == "GPU" && settings.backend.picksLiteRtBackend) gpu.markAttempt()
+            if (name == "GPU" && settings.backend == RuntimeBackend.AUTO) gpu.markAttempt()
             val created = runCatching {
                 Engine(
                     EngineConfig(
@@ -210,7 +224,7 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
 /** A client tool for LiteRT-LM. With automatic tool calling off, the engine never runs it. */
 private class OpenApiToolSpec(private val spec: ToolSpec) : OpenApiTool {
     override fun getToolDescriptionJsonString(): String =
-        "{\"name\":${writeJson(spec.name)},\"description\":${writeJson(spec.description)},\"parameters\":${spec.parametersJson}}"
+        "{\"name\":${writeJson(plainMarks(spec.name))},\"description\":${writeJson(plainMarks(spec.description))},\"parameters\":${plainJson(spec.parametersJson)}}"
 
     override fun execute(paramsJsonString: String): String =
         throw UnsupportedOperationException("The client runs ${spec.name}")
@@ -221,11 +235,32 @@ internal fun jsonObjectMap(json: String): Map<String, Any?> =
     @Suppress("UNCHECKED_CAST")
     (runCatching { MiniJson(json).parse() }.getOrNull() as? Map<String, Any?>) ?: emptyMap()
 
-/** AUTO and NPU let the runtime choose the LiteRT-LM backend, and skip a GPU known to crash. */
-internal val RuntimeBackend.picksLiteRtBackend get() = this == RuntimeBackend.AUTO || this == RuntimeBackend.NPU
-
 private fun resolvedComponentBackend(choice: RuntimeBackend, automatic: Backend): Backend = when (choice) {
-    RuntimeBackend.AUTO, RuntimeBackend.NPU -> automatic
+    RuntimeBackend.AUTO -> automatic
     RuntimeBackend.GPU -> Backend.GPU()
     RuntimeBackend.CPU -> Backend.CPU()
+}
+
+private val controlMark = Regex("<\\|[^<>|\\s]{1,24}\\|?>|<[a-z_]{1,24}\\|>|<(?:bos|eos|pad|unk|mask)>")
+
+/**
+ * Client text with Gemma 4's control marks broken up by a zero-width space. LiteRT-LM reads a mark such as
+ * `<|turn>` or `<|think|>` inside client text as the real control token, so a receipt or a web page could
+ * open a false turn, switch reasoning on or make the request fail.
+ */
+internal fun plainMarks(text: String): String =
+    if ('<' !in text) text else controlMark.replace(text) { "<\u200B${it.value.substring(1, it.value.length - 1)}\u200B>" }
+
+/** [plainMarks] for JSON text. It works on the decoded strings, because `\\u003c` also decodes to `<`. */
+internal fun plainJson(json: String): String {
+    if ('<' !in json && "\\u" !in json) return json
+    val value = runCatching { MiniJson(json).parse() }.getOrElse { return plainMarks(json) }
+    return writeJson(plainValue(value))
+}
+
+private fun plainValue(value: Any?): Any? = when (value) {
+    is String -> plainMarks(value)
+    is Map<*, *> -> value.entries.associate { (key, item) -> plainMarks(key.toString()) to plainValue(item) }
+    is List<*> -> value.map(::plainValue)
+    else -> value
 }

@@ -128,7 +128,7 @@ class InferenceService : Service() {
                             .put(InferenceProtocol.FIELD_ESTIMATED_CONTEXT_TOKENS, result.estimatedContextTokens)
                             .put(InferenceProtocol.FIELD_CONTEXT_LIMIT, result.contextLimit)
                             .put(InferenceProtocol.FIELD_GENERATION_MILLISECONDS, result.generationMilliseconds)
-                            .put(InferenceProtocol.FIELD_FINISH_REASON, InferenceProtocol.FINISH_STOP)
+                            .put(InferenceProtocol.FIELD_FINISH_REASON, if (result.cutOff) InferenceProtocol.FINISH_LENGTH else InferenceProtocol.FINISH_STOP)
                     )
                 } catch (_: TimeoutCancellationException) {
                     callback.safeEvent(
@@ -173,7 +173,16 @@ class InferenceService : Service() {
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    override fun onBind(intent: Intent?): IBinder {
+        runtimeEngine.appsConnected(true)
+        return binder
+    }
+
+    /** Android calls this when the last app disconnected or died. */
+    override fun onUnbind(intent: Intent?): Boolean {
+        runtimeEngine.appsConnected(false)
+        return super.onUnbind(intent)
+    }
 
     override fun onDestroy() {
         requests.values.forEach(Job::cancel)
@@ -334,7 +343,7 @@ internal fun servingStatus(context: android.content.Context): JSONObject {
         .put("backend", if (loaded) metrics.backend else "Not loaded")
         .put("isDefaultModel", model != null && model.id == store.active()?.id)
         .put("capabilities", JSONArray(model?.capabilities.orEmpty().map { it.name.lowercase() }))
-        .put("contextTokens", engine.servingContextTokens(store))
+        .put("contextTokens", RuntimeSettingsStore(context).load().contextTokens)
         .put("contextWindow", model?.contextWindow ?: 0)
 }
 
@@ -370,8 +379,7 @@ internal fun buildSessionConfig(context: android.content.Context, ownerUid: Int,
     if (capabilities.isEmpty() || ModelCapability.TEXT !in capabilities || !selectedModel.capabilities.containsAll(capabilities)) {
         throw RuntimeSessionException("UNSUPPORTED_CAPABILITY", "The requested model does not support this session capability profile")
     }
-    // On the NPU the chat gets at most the NPU engine's context (see NIMBUS_NPU_CONTEXT_TOKENS).
-    val servingContext = RuntimeCoordinator.get(context).engine.servingContextTokens(modelStore, defaults)
+    val servingContext = defaults.contextTokens
     val contextLimit = boundedSessionContext(
         requested = input.optInt(InferenceProtocol.FIELD_CONTEXT_TOKENS, servingContext),
         runtimeDefault = servingContext,

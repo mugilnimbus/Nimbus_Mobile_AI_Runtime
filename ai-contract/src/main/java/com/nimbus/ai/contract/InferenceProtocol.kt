@@ -65,5 +65,7 @@ object InferenceProtocol {
     const val SESSION_CLOSED = "closed"
 
     const val FINISH_STOP = "stop"
+    /** The answer stopped at the output limit or at the end of the context, so it is not complete. Since 1.3. */
+    const val FINISH_LENGTH = "length"
     const val FINISH_CANCELLED = "cancelled"
 }

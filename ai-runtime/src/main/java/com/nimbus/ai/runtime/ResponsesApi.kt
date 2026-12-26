@@ -100,15 +100,18 @@ internal class ResponsesApi(private val context: Context, private val engine: Ru
             }
         }
         remember(id, key)
+        // The final event keeps the name response.completed: 1.x clients read response.incomplete as a failure.
+        val status = if (result.cutOff) "incomplete" else "completed"
         val output = JSONArray()
-        if (result.text.isNotBlank()) output.put(JSONObject().put("type", "message").put("id", messageId).put("status", "completed").put("role", "assistant")
+        if (result.text.isNotBlank()) output.put(JSONObject().put("type", "message").put("id", messageId).put("status", status).put("role", "assistant")
             .put("content", JSONArray().put(JSONObject().put("type", "output_text").put("text", result.text).put("annotations", JSONArray()))))
         result.toolCalls.forEach { call ->
             output.put(JSONObject().put("type", "function_call").put("id", "fc_" + call.id.removePrefix("call_")).put("call_id", call.id)
                 .put("name", call.name).put("arguments", call.argumentsJson).put("status", "completed"))
         }
         val full = JSONObject()
-            .put("id", id).put("object", "response").put("created_at", created).put("status", "completed")
+            .put("id", id).put("object", "response").put("created_at", created).put("status", status)
+            .put("incomplete_details", if (result.cutOff) JSONObject().put("reason", "max_output_tokens") else JSONObject.NULL)
             .put("model", result.modelId).put("previous_response_id", previous ?: JSONObject.NULL)
             .put("output", output).put("output_text", result.text)
             .put("usage", JSONObject()

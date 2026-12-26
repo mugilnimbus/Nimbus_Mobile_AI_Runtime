@@ -1,6 +1,6 @@
 # NPU-first engine
 
-**Status:** slice 1 is built ([source](../../ai-runtime/native/README.md)) and tested on the reference phone. GenieX stays for other Snapdragon chips until slice 4. Spikes: [speed](../../.spikes/npu-first/README.md), [use inside an Android app](../../.spikes/npu-app/README.md).
+**Status:** removed in 1.3. The source is in the tag `v1.2.0`, in `ai-runtime/native/`. The reason is in the [decision log](DECISION_LOG.md). Spikes: [speed](../../.spikes/npu-first/README.md), [use inside an Android app](../../.spikes/npu-app/README.md).
 
 **Decision:** one engine, built from llama.cpp, for Snapdragon phones. The NPU reads and writes. **Reason:** the NPU is faster than the GPU at both on the reference phone.
 

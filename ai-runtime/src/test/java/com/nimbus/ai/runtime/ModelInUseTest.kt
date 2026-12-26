@@ -24,7 +24,7 @@ class ModelInUseTest {
         assertEquals(e2b, servingModel(loadedId = null, default = e2b, installed = installed))
     }
 
-    @Test fun anNpuPackOrEmbeddingModelNeverAnswersChat() {
+    @Test fun aRetiredNpuPackOrEmbeddingModelNeverAnswersChat() {
         assertEquals(e2b, servingModel(loadedId = pack.id, default = e2b, installed = installed))
         assertEquals(e2b, servingModel(loadedId = embedding.id, default = e2b, installed = installed))
     }
@@ -37,16 +37,8 @@ class ModelInUseTest {
         assertNull(servingModel(loadedId = null, default = null, installed = emptyList()))
     }
 
-    @Test fun modelInUseAndItsPackComeFirst() {
-        assertEquals(listOf(e2b, pack, e4b, textOnly, embedding), modelListOrder(installed, e2b.id))
-        assertEquals(listOf(e4b, e2b, textOnly, pack, embedding), modelListOrder(installed, e4b.id))
-    }
-
-    @Test fun packIsInUseOnlyWithItsOwnModelAndAnNpuSetting() {
-        assertNull(npuPackIdleReason(pack, e2b, RuntimeBackend.AUTO))
-        assertNull(npuPackIdleReason(pack, e2b, RuntimeBackend.NPU))
-        assertEquals("Gemma 4 E4B is in use, and this pack runs only its own model", npuPackIdleReason(pack, e4b, RuntimeBackend.AUTO))
-        assertEquals("Settings run text on the GPU", npuPackIdleReason(pack, e2b, RuntimeBackend.GPU))
-        assertEquals("No model is in use", npuPackIdleReason(pack, null, RuntimeBackend.AUTO))
+    @Test fun modelInUseComesFirstAndARetiredPackLast() {
+        assertEquals(listOf(e2b, e4b, textOnly, embedding, pack), modelListOrder(installed, e2b.id))
+        assertEquals(listOf(e4b, e2b, textOnly, embedding, pack), modelListOrder(installed, e4b.id))
     }
 }

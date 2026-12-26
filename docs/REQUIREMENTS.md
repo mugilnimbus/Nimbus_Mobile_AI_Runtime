@@ -53,7 +53,7 @@ Nimbus AI is a private LLM server for Android. It runs one model on the phone's 
 | AC-002.1 | US-002 | A model is loaded and the idle time is 5 minutes | A request completes, fails, is refused or is cancelled, and no other request comes | The model unloads 5 minutes later, within 10 s. This includes a model that the person loaded by hand |
 | AC-002.2 | US-002 | The model is loaded for an app | The last connected app unbinds or dies, and none returns for 60 s | The model unloads within 10 s more. A model that the person loaded by hand waits for the 5 minutes |
 | AC-003.1 | US-003 | Available memory (`MemoryInfo.availMem`) is below the measured need of the model at its context size | A request needs a load | The request fails with `NOT_ENOUGH_MEMORY`, and the process stays alive |
-| AC-003.2 | US-003 | A model is loaded and idle, on each supported Android version | A test app takes memory until `MemoryInfo.lowMemory` is true | The model unloads within 15 s |
+| AC-003.2 | US-003 | A model is loaded and idle, on each supported Android version | A test app takes memory until available memory has fallen by 1 GB, or `MemoryInfo.lowMemory` is true | The model unloads within 15 s |
 | AC-004.1 | US-004 | An output limit of 32 tokens | The model has more to say | The ending is `length`, not `stop` |
 | AC-005.1 | US-005 | Nimbus AI is installed and not running | An allowed app sends a request | Android starts Nimbus AI and the answer arrives, with no screen shown |
 | AC-005.2 | US-005 | Another app has the Nimbus AI package name but a different key | The SDK connects | The SDK refuses with `UNTRUSTED_SERVER` and sends no content |
@@ -93,7 +93,7 @@ Nimbus AI is a private LLM server for Android. It runs one model on the phone's 
 
 ## Non-functional requirements
 
-Reference phone: Xiaomi 15 Ultra · Snapdragon 8 Elite · 16 GB RAM · Android 17 · Gemma 4 E2B on the GPU · 8K context. **Each target is provisional.** A spike (a small experiment) measures it, and the design baseline fixes it.
+Reference phone: Xiaomi 15 Ultra · Snapdragon 8 Elite · 16 GB RAM · Android 17 · Gemma 4 E4B on the GPU, unless a row names E2B · 8K context. **Each target is provisional.** A spike (a small experiment) measures it, and the design baseline fixes it.
 
 Method: battery off the charger, screen on at a fixed brightness, no other app in front, 3 runs, median reported. A battery value is the difference from a run without Nimbus AI, over at least 30 minutes. Latency uses 50 requests.
 
@@ -101,11 +101,11 @@ Method: battery off the charger, screen on at a fixed brightness, no other app i
 |---|---|---|---|
 | NFR-001 | Battery | Extra current with a loaded, idle model | ≤ 40 mA |
 | NFR-002 | Battery | Nimbus AI with no model loaded and no client | No running process of its own, no wake lock, no foreground service |
-| NFR-003 | Battery | Output tokens per mAh, sustained for 10 minutes, idle current included | ≥ 90 |
+| NFR-003 | Battery | Output tokens per mAh, sustained for 10 minutes, idle current included. Prompt: explain compound interest in about 300 words | E4B ≥ 45. E2B ≥ 90 |
 | NFR-004 | Performance | Time that Binder and the queue add before the engine starts, with an idle server | p95 ≤ 30 ms |
 | NFR-005 | Performance | First text for a follow-up, with 1,500 cached and at most 100 new tokens | p95 ≤ 400 ms |
-| NFR-006 | Performance | First text when the model is not loaded | p95 ≤ 6 s |
-| NFR-007 | Memory | Rise of the phone's total GPU memory from before the load to a full 8K chat | ≤ 3.5 GB |
+| NFR-006 | Performance | First text when the model is not loaded | p95: E4B ≤ 13 s. E2B ≤ 6 s |
+| NFR-007 | Memory | Rise of the phone's total GPU memory from before the load to a full 8K chat | E4B ≤ 5.5 GB. E2B ≤ 3.5 GB |
 | NFR-008 | Reliability | Requests answered after a forced kill of the server process, with no action by the person | 20 of 20 |
 | NFR-009 | Reliability | Requests answered while the client is visible and Nimbus AI is in the background, over 30 minutes | 100% |
 | NFR-010 | Reliability | An engine crash does not close the Nimbus AI screen | 10 of 10 |

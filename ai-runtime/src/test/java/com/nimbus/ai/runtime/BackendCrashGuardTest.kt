@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Only a crash turns the GPU or NPU off; a process that Android closed says nothing about them. */
+/** Only a crash turns the GPU off; a process that Android closed says nothing about it. */
 class BackendCrashGuardTest {
     @Test
     fun aProcessThatAndroidClosedKeepsTheBackend() {

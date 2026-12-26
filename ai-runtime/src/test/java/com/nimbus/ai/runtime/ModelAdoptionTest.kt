@@ -5,7 +5,6 @@ import org.junit.Test
 
 class ModelAdoptionTest {
     private val e2b = publicModels.first { it.id == "gemma-4-e2b-it" }
-    private val npu = publicModels.first { it.id == "gemma-4-e2b-it-npu" }
     private val big = FileFacts(2_000_000_000L, 1L)
 
     @Test fun catalogFileMissingFromTheIndexIsACandidate() {
@@ -13,9 +12,9 @@ class ModelAdoptionTest {
         assertEquals(listOf(e2b.id), adoptionCandidates(publicModels, emptySet(), files, emptySet()).map { it.id })
     }
 
-    @Test fun npuPackIsFoundByItsGgufName() {
+    @Test fun aRetiredNpuPackIsNotAddedAgain() {
         val files = mapOf("gemma-4-e2b-it-npu.gguf" to big)
-        assertEquals(listOf(npu.id), adoptionCandidates(publicModels, emptySet(), files, emptySet()).map { it.id })
+        assertEquals(emptyList<String>(), adoptionCandidates(publicModels, emptySet(), files, emptySet()).map { it.id })
     }
 
     @Test fun indexedModelIsNotHashedAgain() {

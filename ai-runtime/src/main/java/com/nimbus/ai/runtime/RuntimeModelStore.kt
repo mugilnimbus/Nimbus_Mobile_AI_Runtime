@@ -1,5 +1,6 @@
 package com.nimbus.ai.runtime
 
+import android.app.ActivityManager
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
@@ -24,7 +25,7 @@ class RuntimeModelStore(private val context: Context) {
         val decoded = decodeIndex()
         val repaired = decoded.map { installed ->
             publicModels.firstOrNull { installed.fileName == "${it.id}${it.fileExtension}" }
-                ?.let { catalog -> installed.copy(id = catalog.id, accelerates = catalog.accelerates) }
+                ?.let { catalog -> installed.copy(id = catalog.id) }
                 ?: installed
         }.distinctBy { it.id }
         if (repaired != decoded) writeIndex(repaired)
@@ -33,23 +34,18 @@ class RuntimeModelStore(private val context: Context) {
     fun active(): InstalledModel? = preferences.getString("active_id", null)?.let { id -> installed().firstOrNull { it.id == id } }
     fun fileFor(model: InstalledModel) = File(directory, model.fileName)
 
-    /** The installed NPU pack that runs [model]'s text turns, or null. */
-    fun npuPackFor(model: InstalledModel): InstalledModel? = installed().firstOrNull { it.accelerates == model.id }
-
-    /** Fetches [pack]'s missing companion file. Network work: call off the main thread. */
-    fun repairCompanion(pack: InstalledModel): Result<Unit> = runCatching {
-        publicModels.firstOrNull { it.id == pack.id }?.companion?.let { fetchCompanion(it) }
+    /** The catalog model that suits this phone's memory. */
+    val recommendedId: String by lazy {
+        val memory = ActivityManager.MemoryInfo().also(context.getSystemService(ActivityManager::class.java)::getMemoryInfo)
+        recommendedModelId(memory.totalMem)
     }
 
-    /** The second file of a catalog model, such as an NPU pack's MTP draft model. */
-    fun companionFor(model: InstalledModel): File? =
-        publicModels.firstOrNull { it.id == model.id }?.companion?.let { File(directory, it.fileName) }
     val usableBytes: Long get() = directory.usableSpace
 
     fun activate(id: String): InstalledModel {
         val model = installed().firstOrNull { it.id == id } ?: error("That model is no longer installed")
         require(!model.isEmbedding) { "${model.name} makes embeddings for apps; it cannot be the chat model" }
-        require(!model.isNpuPack) { "${model.name} speeds up another model on the NPU; it cannot be the chat model" }
+        require(!model.isRetiredPack) { "${model.name} is not used any more; it cannot be the chat model" }
         preferences.edit().putString("active_id", id).apply()
         return model
     }
@@ -126,11 +122,9 @@ class RuntimeModelStore(private val context: Context) {
             val finalFile = File(directory, "${catalog.id}${catalog.fileExtension}").also(File::delete)
             require(temp.renameTo(finalFile)) { "The downloaded model could not be installed" }
             val model = InstalledModel(catalog.id, catalog.title, finalFile.name, finalFile.length(), sha,
-                catalog.capabilities, catalog.contextWindow, catalog.license, catalog.source, catalog.accelerates)
+                catalog.capabilities, catalog.contextWindow, catalog.license, catalog.source)
             clearPending(); saveModel(model)
-            // The draft model only speeds up writing; the pack works without it, and the NPU engine fetches it again later.
-            catalog.companion?.let { runCatching { fetchCompanion(it) } }
-            if (model.isEmbedding || model.isNpuPack) model else activate(model.id)
+            if (downloadBecomesDefault(model, active()?.id, recommendedId)) activate(model.id) else model
         }.onFailure { failure ->
             // A completed but invalid file must not be hashed again every second or
             // offered as an installable model. Android may preallocate the final file
@@ -155,12 +149,12 @@ class RuntimeModelStore(private val context: Context) {
 
     fun delete(id: String): Boolean {
         val model = installed().firstOrNull { it.id == id } ?: return false
-        companionFor(model)?.delete()
+        if (model.isRetiredPack) File(directory, RETIRED_PACK_DRAFT).delete()
         val deleted = !fileFor(model).exists() || fileFor(model).delete()
         if (deleted) {
             val remaining = installed().filterNot { it.id == id }
             writeIndex(remaining)
-            if (preferences.getString("active_id", null) == id) preferences.edit().putString("active_id", remaining.firstOrNull { !it.isEmbedding && !it.isNpuPack }?.id).apply()
+            if (preferences.getString("active_id", null) == id) preferences.edit().putString("active_id", automaticDefault(remaining, recommendedId)?.id).apply()
         }
         return deleted
     }
@@ -182,13 +176,13 @@ class RuntimeModelStore(private val context: Context) {
             val sha = sha256(file)
             if (!sha.equals(catalog.sha256, true)) { newlyRejected += adoptionKey(file.name, FileFacts(file.length(), file.lastModified())); return@forEach }
             val model = InstalledModel(catalog.id, catalog.title, file.name, file.length(), sha,
-                catalog.capabilities, catalog.contextWindow, catalog.license, catalog.source, catalog.accelerates)
+                catalog.capabilities, catalog.contextWindow, catalog.license, catalog.source)
             saveModel(model)
             adopted += model
         }
         if (newlyRejected.isNotEmpty()) preferences.edit().putStringSet("adopt_rejected", rejected + newlyRejected).apply()
         if (preferences.getString("active_id", null) == null) {
-            adopted.firstOrNull { !it.isEmbedding && !it.isNpuPack }?.let { preferences.edit().putString("active_id", it.id).apply() }
+            automaticDefault(adopted, recommendedId)?.let { preferences.edit().putString("active_id", it.id).apply() }
         }
         return adopted
     }
@@ -250,38 +244,6 @@ class RuntimeModelStore(private val context: Context) {
         preferences.edit().putString("index", array.toString()).apply()
     }
 
-    /** Downloads a small second file over HTTPS and checks its fingerprint. Kept if already valid. */
-    @Synchronized private fun fetchCompanion(companion: CatalogCompanion) {
-        val target = File(directory, companion.fileName)
-        if (target.isFile && target.length() == companion.bytes && sha256(target).equals(companion.sha256, true)) return
-        val temp = File(directory, "${companion.fileName}.downloading").also(File::delete)
-        val connection = java.net.URL(companion.url).openConnection() as javax.net.ssl.HttpsURLConnection
-        try {
-            connection.connectTimeout = 30_000
-            connection.readTimeout = 60_000
-            require(connection.responseCode == 200) { "The NPU draft model could not be downloaded (HTTP ${connection.responseCode})" }
-            val digest = MessageDigest.getInstance("SHA-256")
-            var total = 0L
-            connection.inputStream.use { input ->
-                temp.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(1024 * 1024)
-                    while (true) {
-                        val read = input.read(buffer); if (read < 0) break
-                        total += read
-                        require(total <= companion.bytes) { "The NPU draft model is larger than expected" }
-                        digest.update(buffer, 0, read); output.write(buffer, 0, read)
-                    }
-                }
-            }
-            require(digest.digest().toHex().equals(companion.sha256, true)) { "NPU draft model fingerprint verification failed" }
-            target.delete()
-            require(temp.renameTo(target)) { "The NPU draft model could not be installed" }
-        } finally {
-            connection.disconnect()
-            temp.delete()
-        }
-    }
-
     private fun clearPending() = preferences.edit().remove("download_id").remove("download_model").apply()
 
     private fun copyValidated(input: java.io.InputStream, outputFile: File, digest: MessageDigest): Long {
@@ -312,6 +274,8 @@ class RuntimeModelStore(private val context: Context) {
         const val MIN_MODEL_BYTES = 10L * 1024L * 1024L
         const val MAX_MODEL_BYTES = 4L * 1024L * 1024L * 1024L
         const val STORAGE_RESERVE_BYTES = 512L * 1024L * 1024L
+        /** The second file of the NPU pack that versions 1.1 and 1.2 installed. */
+        private const val RETIRED_PACK_DRAFT = "gemma-4-e2b-it-npu-mtp.gguf"
         const val DOWNLOAD_FINALIZE_GRACE_MS = 2L * 60L * 1000L
     }
 }

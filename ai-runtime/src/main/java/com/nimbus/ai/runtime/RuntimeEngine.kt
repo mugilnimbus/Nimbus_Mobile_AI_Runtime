@@ -29,8 +29,8 @@ import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The session layer: sessions, history, limits, metrics and the engine router. It never talks
- * to an inference library itself; each engine is a [TextEngine] adapter. Every API entry point
+ * The session layer: sessions, history, limits, metrics and the life of the loaded engine. It never
+ * talks to an inference library itself; [LiteRtTextEngine] does. Every API entry point
  * (the Binder service, the HTTP endpoint and the built-in chat) uses this class.
  */
 class RuntimeEngine(private val context: Context) : Closeable {
@@ -56,32 +56,12 @@ class RuntimeEngine(private val context: Context) : Closeable {
     fun servingModel(store: RuntimeModelStore = RuntimeModelStore(context), installed: List<InstalledModel> = store.installed()): InstalledModel? =
         servingModel(_metrics.value.loadedModelId, store.active(), installed)
 
-    /**
-     * The context each new chat gets now: the setting, or the NPU's smaller context when the serving
-     * model's text runs on the NPU. Status reports it, so apps size their requests to it.
-     */
-    fun servingContextTokens(store: RuntimeModelStore = RuntimeModelStore(context), settings: RuntimeSettings = RuntimeSettingsStore(context).load()): Int {
-        val model = servingModel(store)
-        val onNpu = model != null && store.npuPackFor(model) != null &&
-            runsOnNpu(settings.backend, packInstalled = true, npuCrashed = NpuCrashGuard(context).knownUnsafe(), hasMedia = false, schemaExpressible = true)
-        return servingContextTokens(settings.contextTokens, npuContextTokens.takeIf { onNpu })
-    }
-
     private val engineMutex = Mutex()
     private val sessionLock = Any()
     private val sessions = linkedMapOf<RuntimeSessionKey, SessionRecord>()
     /** Sessions removed to make room; their native state is dropped at the next engine step. */
     private val evicted = mutableListOf<SessionRecord>()
-    private val liteRt = LiteRtTextEngine(context)
-    private val npu = NpuTextEngine(context, ::draftFor)
-    /** Runs the NPU where [npu] cannot, until [npu] covers every phone it does. */
-    private val genieX = GenieXTextEngine(context, ::draftFor)
-    private val engines: List<TextEngine> = listOf(npu, genieX, liteRt)
-
-    private fun draftFor(model: InstalledModel): File? = RuntimeModelStore(context).run { npuPackFor(model)?.let(::companionFor) }
-    /** Only one: a turn that fails on [npu], such as a chat too long for it, moves to the GPU and not to GenieX, which drops part of a long chat without an error. */
-    private fun npuEngine(): TextEngine = if (npu.available) npu else genieX
-    private val npuContextTokens: Int get() = if (npu.available) NIMBUS_NPU_CONTEXT_TOKENS else GENIEX_NPU_CONTEXT_TOKENS
+    private val engine = LiteRtTextEngine(context)
 
     private fun SessionRecord.profile() = EngineProfile(
         capabilities = config.capabilities,
@@ -174,8 +154,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
         message: RuntimeSessionMessage,
         onDelta: (String) -> Unit = {}
     ): RuntimeGenerationResult {
+        appsLeftAt = null
         thermalRefusal(thermalStatus())?.let { throw it }
-        idleUnloadJob?.cancel()
         reserveRequest(key, message)
         val settings = synchronized(sessionLock) { sessions[key]?.config?.settings }
             ?: throw RuntimeSessionException("SESSION_NOT_FOUND", "The inference session was closed")
@@ -203,75 +183,41 @@ class RuntimeEngine(private val context: Context) : Closeable {
                     sharedEngineProfile(
                         requesting = record.profile(),
                         others = sessions.values.filter { it !== record }.map { it.profile() },
-                        loaded = liteRt.loadedProfile?.takeIf { liteRt.loadedModelId == model.id }
+                        loaded = engine.loadedProfile?.takeIf { engine.loadedModelId == model.id }
                     )
                 }
                 if (record.compactBeforeNextRequest) compact(record)
                 val turn = synchronized(sessionLock) { historyTurn(record, message) }
-                val pack = store.npuPackFor(model)
-                val grammar = record.config.settings.responseSchema?.let(JsonSchemaGrammar::toGbnf)
-                val npuGuard = NpuCrashGuard(context)
-                val useNpu = runsOnNpu(
-                    choice = record.config.settings.backend,
-                    packInstalled = pack != null,
-                    npuCrashed = npuGuard.consumeCrashMark(),
-                    hasMedia = message.attachments.any { it.capability == ModelCapability.VISION || it.capability == ModelCapability.AUDIO },
-                    schemaExpressible = (record.config.settings.responseSchema == null || grammar != null || record.config.tools.isNotEmpty()) &&
-                        !record.config.settings.thinkingEnabled
-                ) && synchronized(sessionLock) {
-                    // A chat opened with a larger context stays on LiteRT-LM once it outgrows the NPU's context.
-                    sessionContextHasCapacity(record.estimatedContextTokens, message.content.length, record.config.settings.maxOutputTokens, npuContextTokens)
-                }
-                val route = listOfNotNull(pack?.takeIf { useNpu }?.let { npuEngine() to store.fileFor(it) }, liteRt to store.fileFor(model))
-                if (record.config.settings.backend == RuntimeBackend.NPU && !useNpu) log("This request needs the GPU engine")
-                var reply: EngineReply? = null
+                refuseLoadWithoutMemory(model, profile.contextTokens)
                 val visible = StringBuilder()
-                for ((index, step) in route.withIndex()) {
-                    val (engine, file) = step
-                    // One engine at a time keeps memory low: the NPU model and the LiteRT-LM model never load together.
-                    engines.filter { it !== engine && it.loaded }.forEach { other -> other.release(); log("${other.label} engine released for the ${engine.label} engine") }
-                    val request = synchronized(sessionLock) {
-                        EngineRequest(
-                            session = key, model = model, modelFile = file, settings = record.config.settings,
-                            profile = if (engine !== liteRt) profile.copy(contextTokens = minOf(profile.contextTokens, npuContextTokens)) else profile,
-                            systemPrompt = record.config.systemPrompt, tools = record.config.tools, history = record.history.toList(),
-                            historyRevision = record.historyRevision, turn = turn, attachments = message.attachments, grammar = grammar
-                        )
-                    }
-                    val isNpu = engine !== liteRt
-                    if (isNpu) npuGuard.markAttempt()
-                    synchronized(sessionLock) { record.activeEngine = engine }
-                    update(RuntimePhase.GENERATING, "Generating response", model.name)
-                    enteredModel = true
-                    var lastMetricsAt = 0L
-                    val attempt = runCatching {
-                        withContext(Dispatchers.Default) {
-                            engine.generate(request, events(model)) { chunk ->
-                                visible.append(chunk)
-                                onDelta(chunk)
-                                val now = SystemClock.elapsedRealtime()
-                                if (now - lastMetricsAt >= METRICS_UPDATE_INTERVAL_MS) {
-                                    updateProgress(visible.length, started)
-                                    lastMetricsAt = now
-                                }
-                            }
+                val request = synchronized(sessionLock) {
+                    record.activeEngine = engine
+                    EngineRequest(
+                        session = key, model = model, modelFile = store.fileFor(model), settings = record.config.settings, profile = profile,
+                        systemPrompt = record.config.systemPrompt, tools = record.config.tools, history = record.history.toList(),
+                        historyRevision = record.historyRevision, turn = turn, attachments = message.attachments
+                    )
+                }
+                update(RuntimePhase.GENERATING, "Generating response", model.name)
+                enteredModel = true
+                var lastMetricsAt = 0L
+                val answer = withContext(Dispatchers.Default) {
+                    engine.generate(request, events(model)) { chunk ->
+                        visible.append(chunk)
+                        onDelta(chunk)
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastMetricsAt >= METRICS_UPDATE_INTERVAL_MS) {
+                            updateProgress(visible.length, started)
+                            lastMetricsAt = now
                         }
                     }
-                    if (isNpu) npuGuard.clearAttempt()
-                    val failure = attempt.exceptionOrNull()
-                    if (failure == null) { reply = attempt.getOrThrow(); break }
-                    // A failed NPU turn that wrote nothing falls back to the next engine.
-                    if (failure is CancellationException || visible.isNotEmpty() || index == route.lastIndex) throw failure
-                    engine.release()
-                    log("${engine.label} answer failed; ${failure.message ?: "error"}. Using the ${route[index + 1].first.label} engine")
                 }
-                val answer = reply!!
                 // After a tool result an empty reply is the model ending its turn: the tool already did the work.
-                if (answer.text.isBlank() && answer.toolCalls.isEmpty() && !turn.isNativeToolResult) {
+                // A reply cut off before any text, for example inside a tool call, ends as cut off.
+                if (answer.text.isBlank() && answer.toolCalls.isEmpty() && !answer.cutOff && !turn.isNativeToolResult) {
                     throw RuntimeSessionException("EMPTY_RESPONSE", "The model returned an empty response")
                 }
-                completeRequest(record, message, turn, answer)
-                scheduleIdleUnload(record.config.settings.idleUnloadMinutes)
+                completeRequest(record, message, turn.copy(media = readMedia(message.attachments, record.config.settings)), answer)
                 val elapsed = System.currentTimeMillis() - started
                 val outputTokens = answer.outputTokens ?: estimatedTokenCount(answer.text.length)
                 _metrics.value = _metrics.value.copy(
@@ -287,6 +233,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
                     lastError = null
                 ).logged("Response completed for ${record.config.clientName} on ${answer.backend}" +
                     (if (answer.toolCalls.isNotEmpty()) " with ${answer.toolCalls.size} tool call(s)" else "") +
+                    (if (answer.cutOff) ", cut off at its length limit" else "") +
                     (if (answer.reusedPromptTokens > 0) " (${answer.reusedPromptTokens} prompt tokens reused)" else ""))
                 RuntimeGenerationResult(
                     text = answer.text.trim(),
@@ -299,7 +246,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
                     contextLimit = record.config.contextLimit,
                     generationMilliseconds = elapsed,
                     toolCalls = answer.toolCalls,
-                    cachedPromptTokens = answer.reusedPromptTokens
+                    cachedPromptTokens = answer.reusedPromptTokens,
+                    cutOff = answer.cutOff
                 )
             }
         } catch (cancelled: CancellationException) {
@@ -333,6 +281,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
         } finally {
             synchronized(sessionLock) { sessions[key]?.activeEngine = null }
             requestsInEngineOrQueue.decrementAndGet()
+            // After every ending, also an error or a cancel, so a failed request never leaves the model in memory.
+            watchIdleEngine()
         }
     }
 
@@ -355,7 +305,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
         record.activeEngine?.cancel(key)
         engineMutex.withLock {
             closeEvicted()
-            engines.forEach { it.forget(key) }
+            engine.forget(key)
             record.state = InferenceProtocol.SESSION_CLOSED
             if (!hasOpenSessions() && !RuntimeSettingsStore(context).load().keepWarm) releaseEngines()
         }
@@ -363,18 +313,59 @@ class RuntimeEngine(private val context: Context) : Closeable {
     }
 
     private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    @Volatile private var idleUnloadJob: Job? = null
+    @Volatile private var idleWatch: Job? = null
+    /** The person loaded this model from the Models screen, so it stays for the full idle time. */
+    @Volatile private var loadedByHand = false
+    /** When the last app closed its built-in connection, or null while one is connected or since a newer request. */
+    @Volatile private var appsLeftAt: Long? = null
+
+    /** Tells the engine that an app opened the built-in connection, or that the last one closed it. */
+    fun appsConnected(connected: Boolean) {
+        appsLeftAt = if (connected) null else SystemClock.elapsedRealtime()
+    }
 
     private fun thermalStatus(): Int =
         if (android.os.Build.VERSION.SDK_INT < 29) PowerManager.THERMAL_STATUS_NONE else runCatching { (context.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
 
-    private fun scheduleIdleUnload(minutes: Int) {
-        if (minutes <= 0) return
-        idleUnloadJob?.cancel()
-        idleUnloadJob = lifecycleScope.launch {
-            delay(minutes * 60_000L)
-            releaseEngineIfIdle("No requests for $minutes min")
+    /**
+     * Watches the loaded engine while no request runs, and unloads it after the idle time or when the phone is
+     * short of memory. Android 14 and later no longer tells an app about low memory, so this asks for it.
+     * The next request ends the watch, and its own ending starts a new one.
+     */
+    private fun watchIdleEngine() {
+        idleWatch?.cancel()
+        idleWatch = lifecycleScope.launch {
+            val since = SystemClock.elapsedRealtime()
+            var mostAvailable = 0L
+            while (true) {
+                delay(IDLE_WATCH_INTERVAL_MS)
+                if (requestsInEngineOrQueue.get() > 0 || !engine.loaded) return@launch
+                val minutes = RuntimeSettingsStore(context).load().idleUnloadMinutes
+                val now = SystemClock.elapsedRealtime()
+                val appsGone = appsLeftAt?.takeIf { !loadedByHand }?.let { now - it }
+                val memory = memoryNow()
+                mostAvailable = maxOf(mostAvailable, memory?.availMem ?: 0)
+                val short = memory != null && phoneNeedsMemory(memory.availMem, mostAvailable, memory.lowMemory)
+                val reason = idleUnloadReason(now - since, minutes, short, appsGone) ?: continue
+                if (releaseEngineIfIdle(reason)) return@launch
+            }
         }
+    }
+
+    private fun memoryNow(): ActivityManager.MemoryInfo? = runCatching {
+        ActivityManager.MemoryInfo().also(context.getSystemService(ActivityManager::class.java)::getMemoryInfo)
+    }.getOrNull()
+
+    /** A load on a phone that is already short of memory ends with Android closing Nimbus AI, and the chat with it. */
+    private suspend fun refuseLoadWithoutMemory(model: InstalledModel, contextTokens: Int) {
+        if (engine.loadedModelId == model.id) return
+        // The memory of a model that was just unloaded can take a moment to come back.
+        repeat(MEMORY_CHECKS) { attempt ->
+            val memory = memoryNow() ?: return
+            if (memoryAllowsLoad(memory.availMem, memory.lowMemory, measuredMemoryNeed(model.id, contextTokens))) return
+            if (attempt < MEMORY_CHECKS - 1) delay(MEMORY_CHECK_INTERVAL_MS)
+        }
+        throw RuntimeSessionException("NOT_ENOUGH_MEMORY", "The phone has too little free memory to load ${model.name}. Close other apps and retry.")
     }
 
     /**
@@ -384,7 +375,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
     suspend fun releaseEngineIfIdle(reason: String): Boolean {
         if (requestsInEngineOrQueue.get() > 0 || !engineMutex.tryLock()) return false
         try {
-            if (engines.none { it.loaded } || requestsInEngineOrQueue.get() > 0) return false
+            if (!engine.loaded || requestsInEngineOrQueue.get() > 0) return false
             closeEvicted()
             releaseEngines()
             _metrics.value = _metrics.value.copy(phase = RuntimePhase.IDLE, backend = "Not loaded", currentTask = "Engine unloaded").logged("Engine unloaded: $reason")
@@ -410,7 +401,7 @@ class RuntimeEngine(private val context: Context) : Closeable {
     /** Call only while holding [engineMutex]. */
     private fun closeEvicted() {
         val records = synchronized(sessionLock) { evicted.toList().also { evicted.clear() } }
-        records.forEach { record -> engines.forEach { it.forget(record.config.key) } }
+        records.forEach { record -> engine.forget(record.config.key) }
     }
 
     /** Runtime model/profile changes are safe only when every client explicitly closed its session. */
@@ -421,42 +412,29 @@ class RuntimeEngine(private val context: Context) : Closeable {
      */
     suspend fun load(id: String): InstalledModel = engineMutex.withLock {
         val store = RuntimeModelStore(context)
-        val model = store.installed().firstOrNull { it.id == id && !it.isNpuPack && !it.isEmbedding }
+        val model = store.installed().firstOrNull { it.id == id && !it.isRetiredPack && !it.isEmbedding }
             ?: throw RuntimeSessionException("MODEL_NOT_READY", "That model is not installed")
         closeEvicted()
         releaseEngines()
         val settings = RuntimeSettingsStore(context).load()
-        val pack = store.npuPackFor(model)
-        val npuGuard = NpuCrashGuard(context)
-        val useNpu = pack != null && runsOnNpu(settings.backend, packInstalled = true, npuCrashed = npuGuard.consumeCrashMark(), hasMedia = false, schemaExpressible = true)
-        val engine = if (useNpu) npuEngine() else liteRt
+        refuseLoadWithoutMemory(model, settings.contextTokens)
         val request = EngineRequest(
-            session = RuntimeSessionKey(-1, "load"), model = model, modelFile = store.fileFor(if (useNpu) pack!! else model),
-            profile = EngineProfile(setOf(ModelCapability.TEXT), servingContextTokens(settings.contextTokens, npuContextTokens.takeIf { useNpu }), settings.maxImages, settings.enableMtp),
+            session = RuntimeSessionKey(-1, "load"), model = model, modelFile = store.fileFor(model),
+            profile = EngineProfile(setOf(ModelCapability.TEXT), settings.contextTokens, settings.maxImages, settings.enableMtp),
             settings = settings, systemPrompt = "", tools = emptyList(), history = emptyList(), historyRevision = 0,
-            turn = RuntimeHistoryMessage(InferenceProtocol.ROLE_USER, ""), attachments = emptyList(), grammar = null
+            turn = RuntimeHistoryMessage(InferenceProtocol.ROLE_USER, ""), attachments = emptyList()
         )
         update(RuntimePhase.LOADING, "Loading ${model.name}", model.name)
-        if (useNpu) npuGuard.markAttempt()
         try {
-            withContext(Dispatchers.Default) {
-                try {
-                    engine.preload(request, events(model))
-                } catch (failure: RuntimeSessionException) {
-                    if (engine !== npu || npu.available) throw failure
-                    log("${failure.message}. Using GenieX")
-                    genieX.preload(request.copy(profile = request.profile.copy(contextTokens = servingContextTokens(settings.contextTokens, npuContextTokens))), events(model))
-                }
-            }
+            withContext(Dispatchers.Default) { engine.preload(request, events(model)) }
         } catch (failure: Throwable) {
             releaseEngines()
             update(RuntimePhase.IDLE, "Could not load ${model.name}", model.name)
             throw failure
-        } finally {
-            if (useNpu) npuGuard.clearAttempt()
         }
+        loadedByHand = true
         update(RuntimePhase.IDLE, "${model.name} loaded", model.name)
-        scheduleIdleUnload(settings.idleUnloadMinutes)
+        watchIdleEngine()
         model
     }
 
@@ -523,12 +501,27 @@ class RuntimeEngine(private val context: Context) : Closeable {
         return RuntimeHistoryMessage(ROLE_TOOL_TURN, message.content, toolCallId = call.id, toolName = call.name)
     }
 
+    /** The attachments of an answered turn. The caller deletes the files, so the chat keeps the bytes in memory. */
+    private fun readMedia(attachments: List<ChatAttachment>, settings: RuntimeSettings): List<HistoryMedia> = attachments.map { attachment ->
+        val file = File(attachment.path)
+        val bytes = runCatching {
+            if (attachment.capability == ModelCapability.TEXT) file.readText().take(settings.maxTextAttachmentCharacters).encodeToByteArray()
+            else file.takeIf { it.length() <= MAX_CHAT_MEDIA_BYTES }?.readBytes()
+        }.getOrNull()
+        HistoryMedia(attachment.capability, bytes)
+    }
+
     private fun completeRequest(record: SessionRecord, message: RuntimeSessionMessage, turn: RuntimeHistoryMessage, reply: EngineReply) = synchronized(sessionLock) {
         record.messageCount += 2
         record.history.addLast(turn)
+        if (turn.media.isNotEmpty()) {
+            val kept = keepNewestMedia(record.history.toList(), MAX_CHAT_MEDIA_BYTES, record.config.settings.maxImages)
+            record.history.clear()
+            kept.forEach(record.history::addLast)
+        }
         record.history.addLast(RuntimeHistoryMessage(RUNTIME_HISTORY_MODEL_ROLE, reply.text.trim(), reply.toolCalls))
         record.estimatedContextTokens = when {
-            // Both engines report the whole prompt, cached part included.
+            // The engine reports the whole prompt, cached part included.
             reply.promptTokens != null -> reply.promptTokens + (reply.outputTokens ?: 0)
             else -> record.estimatedContextTokens + estimatedTokenCount(turn.characters + reply.text.length)
         }
@@ -612,7 +605,8 @@ class RuntimeEngine(private val context: Context) : Closeable {
     }
 
     private fun releaseEngines() {
-        engines.forEach { it.release() }
+        loadedByHand = false
+        engine.release()
         _metrics.value = _metrics.value.copy(loadedModelId = null)
     }
 
@@ -624,8 +618,13 @@ class RuntimeEngine(private val context: Context) : Closeable {
 
     companion object {
         private const val METRICS_UPDATE_INTERVAL_MS = 250L
+        private const val IDLE_WATCH_INTERVAL_MS = 5_000L
+        private const val MEMORY_CHECKS = 4
+        private const val MEMORY_CHECK_INTERVAL_MS = 500L
         private const val MAX_REMEMBERED_REQUEST_IDS = 64
         private const val MAX_HISTORY_TURNS = 400
+        /** Attachments that one chat keeps for a rebuild. */
+        private const val MAX_CHAT_MEDIA_BYTES = 12L * 1024 * 1024
     }
 }
 
@@ -641,7 +640,7 @@ internal fun compactedRuntimeHistory(history: List<RuntimeHistoryMessage>, keepM
 }
 
 /**
- * Remembers a GPU or NPU attempt across process death. If the runtime starts, finds an attempt that never
+ * Remembers a GPU attempt across process death. If the runtime starts, finds an attempt that never
  * finished and Android says the process crashed, that backend crashed it and AUTO stops using it. A process
  * that Android closed for memory, an update or a force stop says nothing about the backend.
  */
@@ -687,8 +686,8 @@ internal open class BackendCrashGuard(private val context: Context, private val 
 }
 
 /**
- * Whether the way a process ended points at the GPU or NPU it was using: a crash, a fatal signal other than
- * Android's own kill, or a phone maker's limit on the buffers those engines use ("used too many dmabuf resource").
+ * Whether the way a process ended points at the GPU it was using: a crash, a fatal signal other than
+ * Android's own kill, or a phone maker's limit on the buffers the GPU uses ("used too many dmabuf resource").
  */
 internal fun exitBlamesBackend(reason: Int, status: Int, description: String?): Boolean = when (reason) {
     ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR -> true
@@ -699,7 +698,6 @@ internal fun exitBlamesBackend(reason: Int, status: Int, description: String?): 
 private const val SIGKILL = 9
 
 internal class GpuCrashGuard(context: Context) : BackendCrashGuard(context, "gpu")
-internal class NpuCrashGuard(context: Context) : BackendCrashGuard(context, "npu")
 
 /**
  * Whether a trim level means real memory pressure. UI_HIDDEN (20) only says Nimbus AI's screen closed, and
@@ -711,6 +709,44 @@ internal fun trimReleasesEngine(level: Int): Boolean = when (level) {
     ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> true
     else -> level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE
 }
+
+/** Why an idle engine must unload now, or null when it may stay. [limitMinutes] 0 means no time limit. */
+internal fun idleUnloadReason(idleMilliseconds: Long, limitMinutes: Int, shortOfMemory: Boolean, appsGoneMilliseconds: Long? = null): String? = when {
+    shortOfMemory -> "The phone is short of memory"
+    limitMinutes > 0 && minOf(appsGoneMilliseconds ?: 0, idleMilliseconds) >= APPS_GONE_UNLOAD_MS -> "No app is connected"
+    limitMinutes > 0 && idleMilliseconds >= limitMinutes * 60_000L -> "No requests for $limitMinutes min"
+    else -> null
+}
+
+private const val APPS_GONE_UNLOAD_MS = 60_000L
+
+/**
+ * Whether an idle model must give its memory back. Android's own low-memory flag can come after Android already
+ * stopped apps, so a clear fall since the model became idle also counts: another app is taking the memory.
+ */
+internal fun phoneNeedsMemory(availableBytes: Long, mostAvailableWhileIdle: Long, lowMemoryFlag: Boolean): Boolean =
+    lowMemoryFlag || mostAvailableWhileIdle - availableBytes >= MEMORY_FALL_BYTES
+
+private const val MEMORY_FALL_BYTES = 1_000_000_000L
+
+/**
+ * The GPU memory that a model took with 8K of context, or null when it was not measured. E4B was
+ * measured in this app. E2B was measured without its image and audio parts, so its value is a minimum.
+ * A larger context needs more.
+ */
+internal fun measuredMemoryNeed(modelId: String, contextTokens: Int): Long? = when {
+    contextTokens < 8_192 -> null
+    modelId == "gemma-4-e2b-it" -> 2_560_000_000L
+    modelId == "gemma-4-e4b-it" -> 5_380_000_000L
+    else -> null
+}
+
+internal fun memoryAllowsLoad(availableBytes: Long, shortOfMemory: Boolean, neededBytes: Long?): Boolean =
+    !shortOfMemory && (neededBytes == null || availableBytes >= neededBytes)
+
+/** Whether a reply stopped at a limit. LiteRT-LM reports a normal end for it, so the counts decide. */
+internal fun replyCutOff(outputTokens: Int?, maxOutputTokens: Int, chatTokens: Int?, contextTokens: Int, hasToolCalls: Boolean): Boolean =
+    !hasToolCalls && ((outputTokens != null && outputTokens >= maxOutputTokens) || (chatTokens != null && chatTokens >= contextTokens - 1))
 
 /** A request refusal for the phone's thermal state, or null when it may run. */
 internal fun thermalRefusal(status: Int): RuntimeSessionException? =

@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="com.nimbus.ai.permission.USE_INFERENCE" />
+    <uses-permission android:name="${inferencePermission}" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <queries>
-        <package android:name="com.nimbus.ai.runtime" />
+        <package android:name="${runtimePackage}" />
     </queries>
 
-    <application android:label="Nimbus Bench" android:allowBackup="false">
+    <application android:label="${appLabel}" android:allowBackup="false">
         <activity android:name=".BenchActivity" android:exported="true" />
+        <activity android:name=".CheckActivity" android:exported="true" android:launchMode="singleTask" />
         <provider
             android:name=".BenchInputProvider"
-            android:authorities="com.nimbus.ai.bench.files"
+            android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

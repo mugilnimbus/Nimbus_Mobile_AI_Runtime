@@ -1,5 +1,44 @@
 # Nimbus AI — decision log
 
+## Unreleased — Gemma 4 E4B is the default on phones with 12 GB or more
+
+**Decision:** Nimbus AI recommends Gemma 4 E4B on a phone with 12 GB of memory or more, and Gemma 4 E2B on a smaller phone. The recommended model is the default when the person did not choose one. An update does not change a default that is already set.
+
+**Reason:** correct answers come first. With 7,024 tokens, [E4B found 6 of 6 facts and E2B 4 of 6](../../.spikes/gpu-recall/README.md).
+
+**Cost** on the reference phone, [measured](../../.spikes/gpu-budget/README.md) with 8K of context:
+
+| Cost | E4B | E2B |
+|---|---|---|
+| Tokens for each mAh, explanation | 50 | 73 |
+| Graphics memory | 5.4 GB in the app | 2.6 GB, without the image and audio parts |
+| First text when no model is loaded | About 12.5 s, one run | About 4 s |
+
+| Rejected | Why |
+|---|---|
+| E4B on every phone | It does not fit in the memory of a smaller phone |
+| E2B on every phone | It misses facts in long chats, also with 32-bit numbers |
+| Change the default of existing users | E4B needs a download, more memory and more battery, so the person decides |
+
+## Unreleased — No NPU
+
+**Decision:** Nimbus AI runs every model on the GPU, with the CPU as the fallback. The NPU engines, the NPU pack and Qualcomm GenieX leave the app. This replaces every NPU decision below.
+
+**Reason:** one engine keeps a chat in one place, and a loaded model that waits draws much less on the GPU: about 30 mA extra against 146 mA on the NPU (1.1.3).
+
+**Cost:**
+
+| Cost | GPU | NPU |
+|---|---|---|
+| First text for 1,459 tokens (1.1.3) | 726 ms | 51 ms |
+| Tokens for each mAh while E2B writes | 104 with 16-bit numbers (1.1.3). [73 with the 32-bit numbers that E2B needs](../../.spikes/gpu-budget/README.md) | About 80 (1.1.3) |
+
+The GPU is therefore not better in every battery measure: with 32-bit numbers it probably uses more than the NPU while it writes. The two were not measured side by side with 32-bit numbers.
+
+| Rejected | Why |
+|---|---|
+| Keep the NPU as a choice | Two engines cannot share a chat, so an image question and the next text question ran on different engines |
+
 ## Unreleased — 32-bit numbers for E2B on the GPU
 
 **Decision:** Gemma 4 E2B calculates with 32-bit numbers on the GPU. Gemma 4 E4B keeps LiteRT-LM's default of 16 bits.

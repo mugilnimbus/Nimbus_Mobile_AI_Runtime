@@ -9,7 +9,7 @@ import java.io.File
  * the runtime's engine lock, except [cancel].
  */
 internal interface TextEngine {
-    /** Short name for logs and metrics, such as "NPU". */
+    /** Short name for logs and metrics, such as "GPU". */
     val label: String
     /** True while the engine's model is in memory. */
     val loaded: Boolean
@@ -56,9 +56,7 @@ internal data class EngineRequest(
     val historyRevision: Long,
     /** The turn to answer. */
     val turn: RuntimeHistoryMessage,
-    val attachments: List<ChatAttachment>,
-    /** A llama.cpp grammar for [RuntimeSettings.responseSchema], when it converts. */
-    val grammar: String?
+    val attachments: List<ChatAttachment>
 )
 
 internal data class EngineReply(
@@ -70,6 +68,8 @@ internal data class EngineReply(
     /** Tokens of the prompt the engine reused from its cache. */
     val reusedPromptTokens: Int = 0,
     val outputTokens: Int?,
+    /** The reply stopped at a limit, so it is not complete. The engine library itself reports a normal end. */
+    val cutOff: Boolean = false,
     val prefillTokensPerSecond: Double = 0.0,
     val decodeTokensPerSecond: Double = 0.0
 )
@@ -83,11 +83,44 @@ internal data class RuntimeHistoryMessage(
     /** For a tool result: the call it answers. */
     val toolCallId: String? = null,
     /** For a tool result: the tool's name. Null for an older text-only tool result. */
-    val toolName: String? = null
+    val toolName: String? = null,
+    /** Pictures, audio and text files of a user turn, so a rebuilt chat still has them. */
+    val media: List<HistoryMedia> = emptyList()
 ) {
     /** A tool result that answers a native tool call. */
     val isNativeToolResult: Boolean get() = role == ROLE_TOOL_TURN && toolName != null
-    val characters: Int get() = content.length + toolCalls.sumOf { it.name.length + it.argumentsJson.length }
+    val characters: Int get() = content.length + toolCalls.sumOf { it.name.length + it.argumentsJson.length } + media.sumOf { it.characters }
+}
+
+/** An attachment that a chat keeps in memory, never on disk. [bytes] is null after the chat ran out of room for it. */
+internal class HistoryMedia(val capability: ModelCapability, val bytes: ByteArray?) {
+    /** The attachment's tokens, counted as text. Gemma 4 reads a picture as about 270 tokens. */
+    val characters: Int get() = when {
+        bytes == null -> MISSING_MEDIA_NOTE.length
+        capability == ModelCapability.TEXT -> bytes.size
+        else -> MEDIA_CHARACTERS
+    }
+}
+
+/** Tells the model that an attachment is gone, so it does not guess. */
+internal const val MISSING_MEDIA_NOTE = "[An attachment from earlier in this chat is no longer available.]"
+private const val MEDIA_CHARACTERS = 1_100
+
+/** Keeps the newest attachments of a chat, up to [maxBytes] and [maxPictures], and marks the others as gone. */
+internal fun keepNewestMedia(history: List<RuntimeHistoryMessage>, maxBytes: Long, maxPictures: Int): List<RuntimeHistoryMessage> {
+    var bytesLeft = maxBytes
+    var picturesLeft = maxPictures
+    return history.reversed().map { turn ->
+        if (turn.media.none { it.bytes != null }) return@map turn
+        turn.copy(media = turn.media.reversed().map { item ->
+            val size = item.bytes?.size ?: return@map item
+            val picture = item.capability == ModelCapability.VISION
+            if (size > bytesLeft || (picture && picturesLeft == 0)) return@map HistoryMedia(item.capability, null)
+            bytesLeft -= size
+            if (picture) picturesLeft--
+            item
+        }.reversed())
+    }.reversed()
 }
 
 internal const val RUNTIME_HISTORY_MODEL_ROLE = "model"

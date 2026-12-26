@@ -259,18 +259,20 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
                     response.event(chunk(id, created, JSONObject().put("content", delta), null))
                 }
             }
-            response.event(chunk(id, created, JSONObject(), "stop").put("model", result.modelId).put("usage", usage(result)))
+            response.event(chunk(id, created, JSONObject(), finishReason(result)).put("model", result.modelId).put("usage", usage(result)))
             response.done()
         } else {
             val result = runBlocking { engine.sendSessionMessage(key, message) }
             response.json(200, JSONObject()
                 .put("id", id).put("object", "chat.completion").put("created", created).put("model", result.modelId)
                 .put("choices", JSONArray().put(JSONObject().put("index", 0)
-                    .put("message", JSONObject().put("role", "assistant").put("content", result.text)).put("finish_reason", "stop")))
+                    .put("message", JSONObject().put("role", "assistant").put("content", result.text)).put("finish_reason", finishReason(result))))
                 .put("usage", usage(result))
                 .put("nimbus", JSONObject().put("backend", result.backend).put("generation_ms", result.generationMilliseconds)))
         }
     }
+
+    private fun finishReason(result: RuntimeGenerationResult) = if (result.cutOff) "length" else "stop"
 
     private fun usage(result: RuntimeGenerationResult) = JSONObject()
         .put("prompt_tokens", result.promptTokens).put("completion_tokens", result.outputTokens).put("total_tokens", result.promptTokens + result.outputTokens)
@@ -488,7 +490,7 @@ internal fun errorBody(type: String, code: String, message: String?) =
 internal fun statusFor(code: String): Pair<Int, String> = when (code) {
     "SESSION_NOT_FOUND" -> 404 to "invalid_request_error"
     "SESSION_LIMIT", "QUEUE_FULL", "SESSION_BUSY" -> 429 to "rate_limit_error"
-    "TOO_HOT", "MODEL_NOT_READY", "OUT_OF_MEMORY", "REQUEST_TIMEOUT" -> 503 to "server_error"
+    "TOO_HOT", "MODEL_NOT_READY", "OUT_OF_MEMORY", "NOT_ENOUGH_MEMORY", "REQUEST_TIMEOUT" -> 503 to "server_error"
     "UNKNOWN_APP" -> 403 to "permission_error"
     else -> if (code.startsWith("INVALID") || code == "UNSUPPORTED_CAPABILITY" || code == "ATTACHMENT_TOO_LARGE") 400 to "invalid_request_error" else 500 to "server_error"
 }

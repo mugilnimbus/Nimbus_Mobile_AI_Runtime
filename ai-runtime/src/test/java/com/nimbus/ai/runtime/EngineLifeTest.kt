@@ -1,0 +1,79 @@
+package com.nimbus.ai.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** When a loaded model leaves memory, and when a load is refused. */
+class EngineLifeTest {
+    private val minute = 60_000L
+
+    @Test
+    fun anIdleModelLeavesAfterFiveMinutesByDefault() {
+        val limit = RuntimeSettings().idleUnloadMinutes
+        assertEquals(5, limit)
+        assertNull(idleUnloadReason(5 * minute - 1, limit, shortOfMemory = false))
+        assertNotNull(idleUnloadReason(5 * minute, limit, shortOfMemory = false))
+    }
+
+    @Test
+    fun aModelLeavesOneMinuteAfterTheLastAppDisconnects() {
+        assertNull(idleUnloadReason(2 * minute, 5, false, appsGoneMilliseconds = minute - 1))
+        assertNotNull(idleUnloadReason(2 * minute, 5, false, appsGoneMilliseconds = minute))
+        assertNull("a request that ended after the app left keeps it", idleUnloadReason(minute - 1, 5, false, appsGoneMilliseconds = 3 * minute))
+    }
+
+    @Test
+    fun aModelThatThePersonLoadedWaitsForTheIdleTime() {
+        assertNull(idleUnloadReason(4 * minute, 5, false, appsGoneMilliseconds = null))
+    }
+
+    @Test
+    fun neverUnloadStillGivesWayWhenThePhoneIsShortOfMemory() {
+        assertNull(idleUnloadReason(600 * minute, 0, false, appsGoneMilliseconds = 600 * minute))
+        assertNotNull(idleUnloadReason(0, 0, shortOfMemory = true))
+    }
+
+    @Test
+    fun anIdleModelGivesWayWhenAnotherAppTakesOneGigabyte() {
+        val most = 3_300_000_000L
+        assertFalse("small changes keep the model", phoneNeedsMemory(most - 900_000_000L, most, lowMemoryFlag = false))
+        assertTrue(phoneNeedsMemory(most - 1_000_000_000L, most, lowMemoryFlag = false))
+        assertTrue(phoneNeedsMemory(most, most, lowMemoryFlag = true))
+        assertFalse("more free memory is never a reason", phoneNeedsMemory(most, 0, lowMemoryFlag = false))
+    }
+
+    @Test
+    fun theOldDefaultBecomesFiveMinutesAndAnyOtherChoiceStays() {
+        assertEquals(5, storedIdleMinutes(10, defaultVersion = 0))
+        assertEquals(2, storedIdleMinutes(2, defaultVersion = 0))
+        assertEquals(0, storedIdleMinutes(0, defaultVersion = 0))
+        assertEquals("10 chosen in 1.3 is a real choice", 10, storedIdleMinutes(10, defaultVersion = 1))
+    }
+
+    @Test
+    fun aLoadNeedsTheMeasuredMemory() {
+        val need = measuredMemoryNeed("gemma-4-e2b-it", 8_192)!!
+        assertFalse(memoryAllowsLoad(need - 1, shortOfMemory = false, neededBytes = need))
+        assertTrue(memoryAllowsLoad(need, shortOfMemory = false, neededBytes = need))
+        assertFalse(memoryAllowsLoad(Long.MAX_VALUE, shortOfMemory = true, neededBytes = need))
+    }
+
+    @Test
+    fun e4bIsRefusedWithMemoryThatIsEnoughForE2b() {
+        val free = 4_000_000_000L
+        assertTrue(memoryAllowsLoad(free, shortOfMemory = false, neededBytes = measuredMemoryNeed("gemma-4-e2b-it", 8_192)))
+        assertFalse(memoryAllowsLoad(free, shortOfMemory = false, neededBytes = measuredMemoryNeed("gemma-4-e4b-it", 8_192)))
+        assertNull(measuredMemoryNeed("gemma-4-e4b-it", 4_096))
+    }
+
+    @Test
+    fun aModelWithoutAMeasurementIsRefusedOnlyWhenThePhoneIsShort() {
+        assertNull(measuredMemoryNeed("import-1", 8_192))
+        assertTrue(memoryAllowsLoad(1, shortOfMemory = false, neededBytes = null))
+        assertFalse(memoryAllowsLoad(1, shortOfMemory = true, neededBytes = null))
+    }
+}

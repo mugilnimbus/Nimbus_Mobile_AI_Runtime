@@ -3,15 +3,19 @@
 Uses the token of the Nimbus Bench app (grant it with: adb shell am start -n
 com.nimbus.ai.bench/.BenchActivity --es requestAccess CHAT,SESSIONS).
 
-    uv run python bench/responses_check.py [--model gemma-4-e4b-it]
+    uv run python bench/responses_check.py [--dev]
+
+With --dev it checks Nimbus AI Dev through Nimbus Bench Dev.
 """
 import argparse
 import json
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 
-BASE = "http://127.0.0.1:8765"
+PORT, CLIENT = (8766, "com.nimbus.ai.bench.dev") if "--dev" in sys.argv else (8765, "com.nimbus.ai.bench")
+BASE = f"http://127.0.0.1:{PORT}"
 TOOLS = [
     {"type": "function", "name": "add_expense", "description": "Prepare an expense card for the user to save.",
      "parameters": {"type": "object", "properties": {"amount": {"type": "number"}, "category": {"type": "string"},
@@ -56,6 +60,12 @@ def call(method: str, path: str, token: str, body: dict | None = None, stream: b
         return completed, "".join(deltas)
 
 
+def connect() -> str:
+    """Opens the port over adb and returns the test client's own token."""
+    adb("forward", f"tcp:{PORT}", f"tcp:{PORT}")
+    return adb("shell", "run-as", CLIENT, "cat", "files/token.txt").strip()
+
+
 def summary(response: dict) -> str:
     calls = [f"{item['name']}({item['arguments']})" for item in response["output"] if item["type"] == "function_call"]
     nimbus = response.get("nimbus", {})
@@ -67,10 +77,10 @@ def summary(response: dict) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", help="model id; leave out for the model active in Nimbus AI")
-    model = {"model": parser.parse_args().model} if parser.parse_args().model else {}
-    adb("forward", "tcp:8765", "tcp:8765")
-    token = adb("shell", "run-as", "com.nimbus.ai.bench", "cat", "files/token.txt").strip()
+    parser.add_argument("--dev", action="store_true", help="check Nimbus AI Dev")
+    parser.parse_args()
+    model: dict = {}
+    token = connect()
     models = call("GET", "/v1/models", token)
     print("models:", [m["id"] for m in models["data"]])
 

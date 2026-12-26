@@ -1,0 +1,1 @@
+[{"op": "open", "chat": "n", "max": 32}, {"op": "send", "chat": "n", "label": "limit 32", "text": "Count from 1 to 200. Write every number."}, {"op": "send", "chat": "n", "label": "after the cut", "text": "Say hello."}]

@@ -66,7 +66,6 @@ internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: 
     val openChats = remember(tick, metrics) { engine.openChats() }
     val openSessions = openChats.size
     val gpuGuard = remember(tick) { GpuCrashGuard(context) }
-    val npuGuard = remember(tick) { NpuCrashGuard(context) }
     var showDetails by rememberSaveable { mutableStateOf(false) }
     var showLog by rememberSaveable { mutableStateOf(false) }
 
@@ -106,13 +105,6 @@ internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: 
                 Text("GPU turned off after a crash", fontWeight = FontWeight.Bold, color = RuntimeRed)
                 Text("The GPU stopped the runtime once on this phone, so Auto now uses the slower CPU. After a system update you can try the GPU again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(onClick = { gpuGuard.reset(); tick++ }, modifier = Modifier.fillMaxWidth()) { Text("Try the GPU again") }
-            }
-        }
-        if (npuGuard.knownUnsafe()) item(key = "npu-guard") {
-            RuntimeCard {
-                Text("NPU turned off after a crash", fontWeight = FontWeight.Bold, color = RuntimeRed)
-                Text("The NPU stopped the runtime once on this phone, so text now runs on the GPU. After a system or app update you can try the NPU again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = { npuGuard.reset(); tick++ }, modifier = Modifier.fillMaxWidth()) { Text("Try the NPU again") }
             }
         }
         metrics.lastError?.let { error ->
@@ -260,12 +252,12 @@ internal fun AppsScreen() {
 /** A preset sets several values at once; the detailed values stay under Advanced. */
 internal enum class RuntimePreset(val title: String, val description: String) {
     BATTERY("Battery saver", "Shorter answers, unloads after 2 idle minutes"),
-    BALANCED("Balanced", "Recommended. Unloads after 10 idle minutes"),
+    BALANCED("Balanced", "Recommended. Unloads after 5 idle minutes"),
     FAST("Fast", "Keeps the model loaded for instant answers");
 
     fun apply(settings: RuntimeSettings): RuntimeSettings = when (this) {
         BATTERY -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 512, keepWarm = false, idleUnloadMinutes = 2, contextTokens = RuntimeSettings().contextTokens)
-        BALANCED -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 1_024, keepWarm = true, idleUnloadMinutes = 10, contextTokens = RuntimeSettings().contextTokens)
+        BALANCED -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 1_024, keepWarm = true, idleUnloadMinutes = 5, contextTokens = RuntimeSettings().contextTokens)
         FAST -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 1_024, keepWarm = true, idleUnloadMinutes = 0, contextTokens = RuntimeSettings().contextTokens)
     }
 

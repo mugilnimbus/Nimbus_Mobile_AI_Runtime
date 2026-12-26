@@ -4,9 +4,34 @@ Each version lists what was added, changed, fixed and removed.
 
 ## Unreleased
 
+Client apps need no change: the Binder protocol 3 and the local endpoint keep working.
+
 ### Changed
 
-- The app is less than half as large: the APK is 66 MB instead of 142 MB. Qualcomm's QNN libraries are left out, because no engine in Nimbus AI uses them. The NPU works as before.
+- Gemma 4 E4B is the recommended model and the automatic default on phones with 12 GB of memory or more. It finds more facts in long chats, and uses more battery and memory than E2B. Your current default stays. To change it, open Models and select **Set as default**.
+- A model that you download does not replace the recommended model as the default.
+- Text, images and audio run on one engine, on the GPU with the CPU as the fallback. A text question after an image question now stays in the same chat engine.
+- An idle model leaves memory after 5 minutes instead of 10. If you chose another time, it stays. A stored 10 becomes 5, because 10 was the old default.
+- A model that an app loaded over Binder leaves memory about 1 minute after the last Binder app disconnects. A model that you loaded by hand waits for the idle time.
+- The app is much smaller: the APK is 41 MB instead of 142 MB.
+
+### Added
+
+- The ending `length`: Binder sends the finish reason `length`, Chat Completions sends `finish_reason: "length"`, and Responses sends `status: "incomplete"` with the reason `max_output_tokens`. The final Responses event keeps its name, `response.completed`.
+- The error `NOT_ENOUGH_MEMORY`, before a load that the phone's free memory cannot hold.
+- The dev app `Nimbus AI Dev`, which installs beside the released app.
+
+### Fixed
+
+- The idle time also starts after a failed or cancelled request, and after you load a model by hand. Before, such a model could stay in memory.
+- On Android 14 and later, an idle model leaves memory when Android reports low memory, or when available memory falls by 1 GB. Some phones stop apps before they report low memory.
+- Changing between two chats no longer takes 10 to 17 s with Gemma 4 E4B. The engine holds one chat and reads the other again.
+- A chat keeps its pictures, audio and text files after an unload or a change of chat. They stay in memory, never on disk, up to 12 MB for each chat.
+- Text from an app can no longer act as a Gemma control mark, such as `<|turn>` or `<|think|>`.
+
+### Removed
+
+- The NPU engines and the NPU pack. A loaded NPU model drew five times the idle current of the GPU. Models shows an installed pack with its size, and you can remove it.
 
 ## 1.2.0
 

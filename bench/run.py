@@ -173,7 +173,7 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--cold", type=int, default=0, help="Cold-start runs, each after the runtime is stopped")
-    parser.add_argument("--backend", choices=["AUTO", "CPU", "GPU", "NPU"])
+    parser.add_argument("--backend", choices=["AUTO", "CPU", "GPU"])
     parser.add_argument("--mtp", choices=["true", "false"])
     parser.add_argument("--context", type=int, default=4096)
     parser.add_argument("--seconds", type=int, default=300, help="Length of each battery drain workload")

@@ -10,7 +10,7 @@ How it works: Nimbus AI loads one model with LiteRT-LM and keeps an isolated ses
 
 1. On the phone, open the [latest release](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/releases/latest) and download `nimbus-ai-<version>.apk`.
 2. Open the file and allow the install when Android asks.
-3. Open Nimbus AI, go to **Models**, and download Gemma 4 E2B (2.4 GB).
+3. Open Nimbus AI, go to **Models**, and download the model marked **Recommended**: Gemma 4 E4B (3.3 GB) on a phone with 12 GB of memory or more, Gemma 4 E2B (2.4 GB) on others.
 4. To let another app use the model, turn the endpoint on in **Apps**. The app asks you once on an Allow screen.
 
 An update installs over the old version and keeps the models. A debug build from source has a different key: Android refuses to update it with a release APK, and uninstalling it deletes the downloaded models.
@@ -31,7 +31,7 @@ Nimbus AI runs inference only. It never executes a client's tools and has no acc
 | Item | State |
 |---|---|
 | Version | 1.2.0 |
-| Supported models | Gemma 4 E2B and E4B (LiteRT-LM, GPU or CPU); Gemma 4 E2B text on the Snapdragon NPU with the NPU pack; EmbeddingGemma 2 |
+| Supported models | Gemma 4 E2B and E4B (LiteRT-LM, GPU or CPU); EmbeddingGemma 2 |
 | Client apps | Any app the user allows (local endpoint); apps signed with the same certificate (Binder) |
 | First client | [Venusta](https://github.com/mugilnimbus/Venusta) |
 
@@ -103,7 +103,6 @@ All results come from one phone. Method, every run, and the commands to reproduc
 | Chipset | Qualcomm Snapdragon 8 Elite (SM8750), 3 nm |
 | CPU | 8 Oryon cores: 2 at 4.32 GHz, 6 at 3.53 GHz |
 | GPU | Adreno 830 |
-| NPU | Qualcomm Hexagon |
 | RAM | 16 GB LPDDR5X, 8,533 Mbps (15.5 GB visible to Android) |
 | Storage | 512 GB UFS 4.1 |
 | Battery | 5,410 mAh rated, silicon-carbon; 4,842 mAh learned capacity on this phone |
@@ -111,11 +110,10 @@ All results come from one phone. Method, every run, and the commands to reproduc
 
 ### Battery: tokens from one charge
 
-Runtime 1.1.3 · Gemma 4 E2B · chat answers back to back for 10 minutes · phone unplugged, screen on
+Runtime 1.1.3 · Gemma 4 E2B with 16-bit numbers · chat answers back to back for 10 minutes · phone unplugged, screen on
 
 | Backend | Output tokens per 5,000 mAh | Above idle only | Speed after 10 min |
 |---|---|---|---|
-| NPU (the default for text) | about 400,000 | about 445,000 | 34 tok/s (from 44) |
 | GPU | about 518,000 | about 561,000 | 61 tok/s (from 63) |
 
 "Above idle only" subtracts what the phone draws with the screen on and no model loaded (160 mA), so it counts only the model's share of the battery.
@@ -124,48 +122,60 @@ Runtime 1.1.3 · Gemma 4 E2B · chat answers back to back for 10 minutes · phon
 |---|---|---|
 | No model loaded | 160 mA | 3.3 % |
 | Model loaded on the GPU, no requests | 190 mA | 4.0 % |
-| Model loaded on the NPU, no requests | 306 mA | 6.3 % |
-| Chat without pause on the NPU | 1,612 mA | 33 % |
 | Chat without pause on the GPU | 2,087 mA | 43 % |
 
-**Known issue:** a loaded NPU model draws about 146 mA with no requests, five times the GPU's idle cost. Nimbus AI unloads it after 10 idle minutes, or 2 minutes in Battery saver.
+Nimbus AI unloads an idle model after 5 minutes, or 2 minutes in Battery saver.
+
+Later versions run E2B with 32-bit numbers, because it misread long chats with 16. This costs battery. Test app with LiteRT-LM 0.21.0 · 8K context · runs of 70 to 90 s · calculated from tokens per mAh:
+
+| Model | Output tokens per 5,000 mAh, explanation | Output tokens per 5,000 mAh, story |
+|---|---|---|
+| E2B, 32-bit | about 367,000 | about 250,000 |
+| E4B, 16-bit | about 248,000 | about 175,000 |
 
 ### Against runtime 1.0.0
 
-Same phone, same benchmark app and inputs, phone unplugged. 1.0.0 ran text on the GPU; 1.1.3 runs text on the NPU by default.
+Same phone, same benchmark app and inputs, phone unplugged. Every row is the GPU.
 
-| Workload | 1.0.0 first token | 1.1.3 first token (default) | 1.1.3 first token (GPU) | 1.0.0 decode tok/s | 1.1.3 decode tok/s (GPU) |
-|---|---|---|---|---|---|
-| Finance assistant (1,459-token prompt) | 725 ms | **51 ms** (NPU) | 726 ms | 47 | **65** |
-| Chat | 157 ms | **54 ms** (NPU) | 139 ms | 48 | **63** |
-| Follow-up in an open session | 211 ms | **55 ms** (NPU) | 131 ms | 99 | 97 |
-| Image question | 995 ms | **808 ms** (GPU) | — | 61 | 70 |
-| Audio question | **668 ms** | 1,485 ms (GPU) | — | 51 | 52 |
-| Cold start (model not loaded) | 4.4 s | **3.6 s** (NPU) | — | 45 | — |
+| Workload | 1.0.0 first token | 1.1.3 first token | 1.0.0 decode tok/s | 1.1.3 decode tok/s |
+|---|---|---|---|---|
+| Finance assistant (1,459-token prompt) | 725 ms | 726 ms | 47 | **65** |
+| Chat | 157 ms | **139 ms** | 48 | **63** |
+| Follow-up in an open session | 211 ms | **131 ms** | 99 | 97 |
+| Image question | 995 ms | **808 ms** | 61 | **70** |
+| Audio question | **668 ms** | 1,485 ms | 51 | 52 |
 
 | Measure | 1.0.0 | 1.1.3 |
 |---|---|---|
-| Peak runtime memory | 995 MB | 1,045 MB in the default mix (NPU text, GPU image and audio); 910 MB GPU only |
+| Peak runtime memory | 995 MB | 910 MB |
 | Battery drain while idle | Not measured | Measured, table above |
 | Sustained use for 10 minutes | Not measured | Measured, table above |
 
-Between the two versions the GPU engine moved from LiteRT-LM 0.16.1 to 0.21.0, and the NPU path was added. Audio's first token is slower than in 1.0.0.
+Between the two versions the GPU engine moved from LiteRT-LM 0.16.1 to 0.21.0. Audio's first token is slower than in 1.0.0.
 
 ### Tests
 
-Fresh clone, empty Gradle cache, strict dependency verification: 64 unit tests pass, 0 fail, 0 skipped; the release and benchmark builds succeed.
+80 unit tests pass, 0 fail. The debug and release builds pass strict dependency verification.
 
 | Test suite | Tests |
 |---|---|
+| Runtime model contract | 11 |
 | Session protocol | 11 |
-| Model contract | 10 |
 | Chat presentation | 8 |
-| NPU backend | 8 |
-| Gemma 4 tool calls | 7 |
-| JSON schema grammar | 6 |
-| Model adoption after a reinstall | 6 |
-| Endpoint security | 5 |
+| Engine life | 7 |
+| Endpoint security | 6 |
+| Model adoption | 6 |
+| Model in use | 6 |
+| Reply ending | 4 |
+| Backend crash guard | 3 |
+| Carried chat | 3 |
+| Control mark | 3 |
 | Embedding input | 3 |
+| Session context | 3 |
+| Mini json | 2 |
+| Trim memory | 2 |
+| Caller left | 1 |
+| Gpu precision | 1 |
 
 ## Development
 
@@ -186,7 +196,7 @@ Requirements: JDK 17 and Android SDK Platform 35. Get the code with `git clone h
 | Build the APK (Windows helper) | `scripts\build-apk.ps1 -NoVersionBump` |
 | Dev app, installed beside the released app | `./gradlew :ai-runtime:assembleDebug -Pdev` builds Nimbus AI Dev (`com.nimbus.ai.runtime.dev`, port 8766). It keeps its own models and serves [Venusta Dev](https://github.com/mugilnimbus/Venusta/blob/main/docs/DEVELOPMENT.md#dev-app) |
 | Check a release APK: its engine libraries, size and package name | `scripts/check-apk.sh <file.apk>` |
-| Beta | After the dev app passes its checks, set `versionName` to a beta version, such as `1.2.1-beta.1`, raise `versionCode`, describe the changes under Unreleased in `CHANGELOG.md`, then push the tag `v<version>`. The release workflow publishes a pre-release |
+| Beta | After the dev app passes its checks, set `versionName` to a beta version, such as `1.3.0-beta.1`, raise `versionCode`, describe the changes under Unreleased in `CHANGELOG.md`, then push the tag `v<version>`. The release workflow publishes a pre-release |
 | Release | Set `versionName` in `ai-runtime/build.gradle.kts`, add its section to `CHANGELOG.md`, then push the tag `v<version>`. The release workflow builds the signed APK and creates the GitHub Release |
 
 Without `-NoVersionBump`, the helper advances the patch version and version code. It writes APKs to the ignored `var/dist/` folder. Set `NIMBUS_CONTRACT_REPOSITORY` to publish the contract to another local folder.
@@ -196,9 +206,7 @@ Without `-NoVersionBump`, the helper advances the patch version and version code
 | Used | For | License |
 |---|---|---|
 | LiteRT-LM | On-device inference engine | Apache-2.0 |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) | The NPU engine on the Snapdragon 8 Elite, built with two [patches](ai-runtime/native/patches/) | MIT ([notices](ai-runtime/src/main/assets/licenses/llama.cpp.txt)) |
-| Qualcomm GenieX | The NPU engine on other Snapdragon chips | BSD-3-Clause and Qualcomm Terms of Use |
-| Gemma 4 E2B | Supported model, downloaded by the user | Gemma Terms of Use |
+| Gemma 4 E2B and E4B | Supported models, downloaded by the user | Gemma Terms of Use |
 | Kotlin, Jetpack Compose | Android app | Apache-2.0 |
 
 ## License

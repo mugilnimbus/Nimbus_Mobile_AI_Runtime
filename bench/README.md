@@ -19,7 +19,15 @@ Check the Responses API on the phone, with native tool calls, `previous_response
 uv run python bench/responses_check.py
 ```
 
-Add `--model gemma-4-e4b-it` to check the LiteRT-LM engine instead of the NPU.
+Check the other endpoints, with short, cut-off and streamed answers, pictures, speech and embeddings. Give it two short WAV files with different spoken words:
+
+```bash
+uv run python bench/http_check.py --speech first.wav "first words" --speech second.wav "second words"
+```
+
+Add `--dev` to either command to check Nimbus AI Dev.
+
+Acceptance checks for unload, endings and memory: [results and steps](results/1.3.0-beta.1-checks.md).
 
 ## Method
 

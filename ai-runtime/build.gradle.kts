@@ -12,8 +12,8 @@ android {
         applicationId = "com.nimbus.ai.runtime"
         minSdk = 27
         targetSdk = 35
-        versionCode = 33
-        versionName = "1.2.1-beta.1"
+        versionCode = 34
+        versionName = "1.3.0-beta.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["appLabel"] = "Nimbus AI"
         manifestPlaceholders["inferencePermission"] = "com.nimbus.ai.permission.USE_INFERENCE"
@@ -59,18 +59,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
-    // The Hexagon NPU loads its *Skel.so libraries from a real folder, so native libraries stay extracted.
+    // Compressed native libraries make the download much smaller.
     packaging.jniLibs.useLegacyPackaging = true
-    // GenieX also ships Qualcomm's QNN libraries, about half of the APK. Only its QAIRT plugin uses them, and
-    // Nimbus AI runs GenieX with llama.cpp (.spikes/no-qnn), so both stay out.
-    packaging.jniLibs.excludes += listOf(
-        "**/libQnn*.so", "**/libgeniex_plugin_qairt.so", "**/libPlatformValidatorShared.so",
-        "**/libhta_hexagon*.so", "**/libcalculator.so", "**/libCalculator_skel.so"
-    )
-    // The Nimbus NPU engine, made by native/build.sh. Without it the app uses GenieX for the NPU.
-    sourceSets["main"].jniLibs.srcDir("native/out")
-    // This one is code for the NPU; Android's strip tool cannot read it.
-    packaging.jniLibs.keepDebugSymbols += "**/libnimbus-htp-*.so"
 }
 
 kotlin {
@@ -91,8 +81,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
-    // Qualcomm GenieX: llama.cpp with Hexagon NPU kernels, for Gemma 4 text on Snapdragon (.spikes/genie).
-    implementation("com.qualcomm.qti:geniex-android:0.13.0")
     // LiteRT-LM 0.16.1's published bytecode calls the SendChannel default-method
     // bridge emitted by coroutines 1.11.0. Its POM still declares 1.9.0, which
     // crashes at the end of every generation with NoSuchMethodError.

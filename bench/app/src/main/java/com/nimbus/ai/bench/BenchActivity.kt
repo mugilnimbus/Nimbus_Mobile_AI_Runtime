@@ -266,7 +266,7 @@ class BenchActivity : Activity() {
             .put(InferenceProtocol.FIELD_ROLE, InferenceProtocol.ROLE_USER)
             .put(InferenceProtocol.FIELD_CONTENT, prompt)
         attachment?.let {
-            val uri = Uri.parse("content://com.nimbus.ai.bench.files/${it.file.name}")
+            val uri = Uri.parse("content://$packageName.files/${it.file.name}")
             grantUriPermission(RUNTIME, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             request.put(
                 InferenceProtocol.FIELD_ATTACHMENTS,
@@ -314,7 +314,7 @@ class BenchActivity : Activity() {
 
     companion object {
         private const val TAG = "NimbusBench"
-        private const val RUNTIME = "com.nimbus.ai.runtime"
+        private const val RUNTIME = BuildConfig.RUNTIME
         private const val ACCESS_REQUEST = 7
     }
 }

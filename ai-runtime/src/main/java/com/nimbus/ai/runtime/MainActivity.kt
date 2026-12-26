@@ -297,12 +297,11 @@ private fun ModelsScreen(state: RuntimeUiState, vm: RuntimeViewModel) {
                 isLoaded = state.loadedId == model.id,
                 backend = metrics.backend,
                 busy = state.loading || metrics.phase == RuntimePhase.GENERATING || metrics.phase == RuntimePhase.LOADING,
-                packIdleReason = model.takeIf { it.isNpuPack }?.let { npuPackIdleReason(it, state.serving, state.settings.backend) },
                 vm = vm
             )
         }
         item(key = "catalog-heading") { SectionLabel("Download models", "Downloads continue through Android when you leave this page") }
-        items(publicModels, key = { modelListKey("catalog", it.id) }) { model -> CatalogModelCard(model, state, vm) }
+        items(publicModels.sortedByDescending { it.id == vm.recommendedModelId }, key = { modelListKey("catalog", it.id) }) { model -> CatalogModelCard(model, state, vm) }
         item(key = "model-bottom-space") { Spacer(Modifier.height(24.dp)) }
     }
 }
@@ -314,7 +313,6 @@ private fun ModelCard(
     isLoaded: Boolean,
     backend: String,
     busy: Boolean,
-    packIdleReason: String?,
     vm: RuntimeViewModel
 ) {
     var confirmRemove by rememberSaveable(model.id) { mutableStateOf(false) }
@@ -327,19 +325,17 @@ private fun ModelCard(
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 when {
                     isLoaded -> StatusMark("Loaded · $backend", RuntimeGreen)
-                    model.isNpuPack && packIdleReason == null -> StatusMark("In use", RuntimeGreen)
-                    model.isNpuPack -> StatusMark("Not in use", Aurora.colors.muted)
+                    model.isRetiredPack -> StatusMark("Not used", Aurora.colors.muted)
                 }
                 if (isDefault) StatusMark("Default", MaterialTheme.colorScheme.primary)
             }
         }
         val role = when {
             model.isEmbedding -> "Used by apps for search (/v1/embeddings)"
-            model.isNpuPack -> "Runs ${publicModels.firstOrNull { it.id == model.accelerates }?.title ?: "its model"} text on the NPU"
+            model.isRetiredPack -> "Nimbus AI does not use the NPU any more. Remove this pack to free ${readableSize(model.bytes)}."
             else -> null
         }
         role?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        packIdleReason?.let { Text("Not used now: $it.", style = MaterialTheme.typography.bodyMedium, color = Aurora.colors.muted) }
         Text("${model.license} · ${model.source}\nSHA-256 ${model.sha256.take(16)}…", style = MaterialTheme.typography.bodySmall, color = Aurora.colors.muted)
         if (role == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (isLoaded) OutlinedButton(onClick = { vm.unload() }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Unload") }
@@ -356,7 +352,7 @@ private fun ModelCard(
             Text(
                 "This deletes the model file from this phone and frees ${readableSize(model.bytes)}. " +
                     (if (isDefault) "Another installed model becomes the default. " else "") +
-                    "To use it again, you download it again."
+                    (if (model.isRetiredPack) "Your chat models stay." else "To use it again, you download it again.")
             )
         },
         confirmButton = {
@@ -379,7 +375,10 @@ private fun CatalogModelCard(model: CatalogModel, state: RuntimeUiState, vm: Run
                     color = Aurora.colors.muted
                 )
             }
-            if (installed) StatusMark("Installed", RuntimeGreen)
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (installed) StatusMark("Installed", RuntimeGreen)
+                if (model.id == vm.recommendedModelId) StatusMark("Recommended", MaterialTheme.colorScheme.primary)
+            }
         }
         Text(model.description, style = MaterialTheme.typography.bodyMedium)
         Text(model.deviceNote, style = MaterialTheme.typography.bodySmall, color = Aurora.colors.muted)
@@ -421,7 +420,7 @@ private fun SettingsScreen(settings: RuntimeSettings, update: (RuntimeSettings) 
                 RuntimeBackend.entries.forEach { backend -> FilterChip(selected = settings.backend == backend, onClick = { update(settings.copy(backend = backend)) }, label = { Text(backend.name) }) }
             }
             Text(
-                "Auto runs text on the NPU when the model's NPU pack is installed, and uses the GPU for images, audio and anything the NPU cannot do, with the CPU as the last fallback. If the GPU or NPU ever crashes the runtime, Auto stops using it on this phone.",
+                "Auto runs the model on the GPU, with the CPU as the fallback. If the GPU ever crashes the runtime, Auto stops using it on this phone.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -436,7 +435,7 @@ private fun SettingsScreen(settings: RuntimeSettings, update: (RuntimeSettings) 
             SettingSlider("Top K", settings.topK.toFloat(), 1f..100f, settings.topK.toString()) { update(settings.copy(topK = it.toInt())) }
             OutlinedTextField(value = settings.seed.toString(), onValueChange = { it.toIntOrNull()?.let { seed -> update(settings.copy(seed = seed)) } }, label = { Text("Random seed") }, modifier = Modifier.fillMaxWidth())
             ToggleRow("Faster writing (MTP)", "Predicts several tokens at once; about 65% faster on Gemma 4", settings.enableMtp) { update(settings.copy(enableMtp = it)) }
-            ToggleRow("Keep the model loaded", "Answers start sooner; uses about 1 GB of memory while idle", settings.keepWarm) { update(settings.copy(keepWarm = it)) }
+            ToggleRow("Keep the model loaded", "Answers start sooner; the model keeps its memory while idle", settings.keepWarm) { update(settings.copy(keepWarm = it)) }
             SettingSlider("Unload after idle minutes (0 = never)", settings.idleUnloadMinutes.toFloat(), 0f..60f, settings.idleUnloadMinutes.toString()) { update(settings.copy(idleUnloadMinutes = it.toInt())) }
             ToggleRow("Prefill model preface", "Precompute the model response preface when LiteRT supports it", settings.prefillPrefaceOnInit) { update(settings.copy(prefillPrefaceOnInit = it)) }
             ToggleRow("Structured response format", "Enable the model bundle's native response-format support", settings.enableResponseFormat) { update(settings.copy(enableResponseFormat = it)) }
@@ -513,8 +512,7 @@ private fun AppearanceCard() {
 @Composable
 private fun BackendChoices(selected: RuntimeBackend, change: (RuntimeBackend) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Images and audio always run on LiteRT-LM, so the NPU is not a choice here.
-        RuntimeBackend.entries.filter { it != RuntimeBackend.NPU }.forEach { backend ->
+        RuntimeBackend.entries.forEach { backend ->
             FilterChip(selected = selected == backend, onClick = { change(backend) }, label = { Text(backend.name) })
         }
     }
