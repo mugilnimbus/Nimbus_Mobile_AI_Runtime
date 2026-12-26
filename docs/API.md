@@ -1,8 +1,8 @@
 # Client contract
 
-Nimbus AI API version 1 · **Status: draft for 2.0, not implemented.** Names and limits can change until the 2.0 beta. For the released 1.x APIs, read [AI_RUNTIME.md](AI_RUNTIME.md).
+Nimbus AI API version 1 · from Nimbus AI 2.0.0-beta.1 · **Status: implemented, tested on one phone.** Names and limits can still change until the full 2.0. The 1.x APIs are described in the tag [`v1.3.0-beta.1`](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/blob/v1.3.0-beta.1/docs/AI_RUNTIME.md).
 
-This page is for developers of any Android app that wants to use the model in Nimbus AI. The [requirements](REQUIREMENTS.md) say what must be true; this page says how a client uses it.
+This page is for developers of any Android app that wants to use the model in Nimbus AI. Start with the [integration guide](INTEGRATION.md). The [requirements](REQUIREMENTS.md) say what must be true; this page says how a client uses it.
 
 ## Rules
 
@@ -19,6 +19,8 @@ This page is for developers of any Android app that wants to use the model in Ni
 | Kotlin SDK `nimbus-ai-sdk` | Almost every app | Your conversation, tools and errors |
 | AIDL files `nimbus-ai-contract` | Apps that cannot use the SDK | Also binding, the signature check, event order, reconnecting |
 
+Nimbus AI needs Android 15 or later. The SDK works in apps from Android 8.1, and reports `NOT_INSTALLED` where Nimbus AI cannot be installed.
+
 ## Start with the SDK
 
 1. Download the SDK archive and its SHA-256 file from the Nimbus AI release, and compare the checksum. Add the archive as a Maven repository. Then add `nimbus-ai-sdk`. Its manifest already declares that your app talks to Nimbus AI.
@@ -30,7 +32,7 @@ This page is for developers of any Android app that wants to use the model in Ni
 val nimbus = NimbusClient(context)
 
 // In an activity: opens the Allow screen
-val askAccess = registerForActivityResult(NimbusAccessContract()) { granted: Set<Permission> -> /* empty if refused */ }
+val askAccess = registerForActivityResult(NimbusAccessContract()) { granted: Set<Permission> -> /* all that you may do now, or empty if refused */ }
 
 when (nimbus.availability()) {
     Availability.NOT_INSTALLED -> showInstallHelp()
@@ -68,8 +70,10 @@ interface NimbusClient : AutoCloseable {
     suspend fun availability(): Availability
     suspend fun status(): NimbusStatus                 // throws NimbusException
     fun respond(request: NimbusRequest): Flow<NimbusEvent>  // never throws; ends with one final event
-    suspend fun embed(texts: List<String>, dimensions: Int = 768): Embeddings // throws NimbusException
+    suspend fun embed(texts: List<String>, dimensions: Int = 768, priority: Priority = Priority.INTERACTIVE): Embeddings // throws NimbusException
 }
+
+class Embeddings(val vectors: List<FloatArray>, val embeddingModelId: String, val dimensions: Int)
 
 data class NimbusRequest(
     val conversation: List<Turn>, val instructions: String? = null, val tools: List<Tool> = emptyList(),
@@ -114,7 +118,7 @@ data class NimbusError(val code: String, val message: String, val retryable: Boo
 | `CANNOT_START` | Android did not start Nimbus AI in 10 seconds | `CANNOT_START` |
 | `ACCESS_REQUIRED` | The person has not allowed the app | `ACCESS_REQUIRED` |
 
-A debug build of your app can use Nimbus AI Dev: `NimbusClient(context, target = NimbusTarget.dev(certificateSha256))`. The SDK refuses this target in an app that is not debuggable.
+A debug build of your app can use Nimbus AI Dev: `NimbusClient(context, target = NimbusTarget.dev(certificateSha256))`. The SDK refuses this target in an app that is not debuggable. See [Test a client app against the dev app](DEVELOPMENT.md#test-a-client-app-against-the-dev-app).
 
 ## Access
 
@@ -171,9 +175,9 @@ The SDK builds this JSON. Its shape follows the OpenAI Responses API where possi
 | `temperature` | No | 0 to 2 | 0.7 |
 | `top_p` | No | 0.01 to 1 | 0.95 |
 | `top_k` | No | 1 to 128 | 40 |
-| `seed` | No | An integer | Random |
+| `seed` | No | An integer. The chat is then read again for each request, so follow-ups are slower | Random |
 | `reasoning_tokens` | No | 0 to 8,192. 0 turns reasoning off. Reasoning and output together get at most half of `contextTokens`; Nimbus AI lowers `reasoning_tokens` first | 0 |
-| `conversation_key` | No | At most 64 characters. Use the same key for each turn of one chat, so its cache is found. The key counts only inside your app | None |
+| `conversation_key` | No | At most 64 characters. Use the same key for each turn of one chat, so its cache is found. The key counts only inside your app. See [Fast follow-ups](#fast-follow-ups) | None |
 | `priority` | No | `interactive` when a person waits, else `background`. See [Order](#order-of-requests) | `interactive` |
 | `timeout_ms` | No | 5,000 to 600,000, from the moment the request is accepted. Waiting counts | 240,000 |
 
@@ -189,29 +193,49 @@ The SDK builds this JSON. Its shape follows the OpenAI Responses API where possi
 | Limit | Value |
 |---|---|
 | Request JSON | 1,048,576 bytes of UTF-8 |
-| Attachments | 4 for each request, earlier turns included. 25 MB (26,214,400 bytes) each |
+| Attachments | 4 for each request, earlier turns included. 25 MB (26,214,400 bytes) for a picture, 6 MB for a sound |
 | Images | JPEG, PNG or WebP, at most 50 megapixels. Nimbus AI makes them smaller for the model |
 | Audio | WAV, 16-bit PCM, 1 or 2 channels, 8 to 48 kHz, at most 30 seconds |
 | Time to send the JSON and attachments | 10 seconds |
-| Requests for each app | 1 running and 2 waiting, and 30 started in a minute. Embeddings count too |
+| Requests for each app | 1 running and 2 waiting, and 60 started in a minute. Each round of a tool call is a request, and embeddings count too |
 | Requests waiting in total | 8 answers and 8 embedding requests |
-| Data of all waiting requests together | 200 MB. More fails with `BUSY` |
+| Data of all waiting requests together | 64 MB, counted after Nimbus AI made the pictures smaller. More fails with `BUSY` |
 | Attachments and request | Only a pipe is accepted, not a file descriptor of a file |
 
-A character is one UTF-16 unit, as in Kotlin's `String.length`. Every limit is provisional until the 2.0 beta.
+A character is one UTF-16 unit, as in Kotlin's `String.length`. The limits can still change until the full 2.0.
 
 ### Reply schema
 
 | Supported | Keywords |
 |---|---|
-| Types | `object`, `array`, `string`, `number`, `integer`, `boolean`, `null` |
-| Rules | `properties`, `required`, `items`, `enum`, `additionalProperties: false`, `description` |
+| Types | `object`, `array`, `string`, `number`, `integer`, `boolean`, `null`, or a list such as `["string", "null"]` |
+| Rules | `properties`, `required`, `items`, `enum`, `additionalProperties: false`, `minItems`, `maxItems`, `title`, `description` |
 
 Another keyword fails with `UNSUPPORTED_OPTION`, and the message names it. The list can grow.
 
+- The model can write only text that fits the schema, and Nimbus AI checks the complete answer again. An answer that does not fit ends with `ENGINE_FAILED`, never with `stop`.
+- An answer with `finishReason: "length"` is cut off, so it is not complete JSON.
+- Leave room. If a schema forbids what the model wants to write next, the answer gets worse: allow `null` for a value that can be missing, and set `maxItems` higher than the longest list that you expect.
+
+### Tools
+
+`parameters` can use any JSON schema keyword. The model reads the schema, but the engine does not enforce it, so check the arguments before you run a tool. The answer after a tool result can have no text if the model has nothing to add.
+
+### Fast follow-ups
+
+Nimbus AI keeps the last chat in memory, and then reads only the new turn. This works if all of these are true:
+
+- The request has the same `conversation_key` as the last one, and no other request came between them.
+- `instructions`, `tools`, `temperature`, `top_p` and `top_k` are equal. Both have a `response_schema`, or neither has. Both use reasoning, or neither does.
+- The earlier turns are equal to what was sent and answered, pictures included.
+- The new part is one user turn, or the results of all tool calls of the last answer.
+- The last answer ended with `stop` or `tool_calls`.
+
+Otherwise Nimbus AI reads the whole conversation again. The answer is right in both cases; only the first text comes later. `cachedInputTokens` in `usage` tells which case it was.
+
 ### Order of requests
 
-1. One answer runs at a time. Embeddings have their own lane on the CPU, one request at a time.
+1. One answer runs at a time. The next request waits until it ends, and gets `queued` with its position. Embeddings have their own lane on the CPU, one request at a time.
 2. Interactive requests go before background requests. A background request that has waited 60 seconds goes next.
 3. Inside one priority, the apps take turns.
 
@@ -221,7 +245,7 @@ Nimbus AI answers for as long as your app stays connected. But when the person l
 
 ## Events
 
-Events arrive in order. `sequence` starts at 0 and rises by 1. If a number is missing, the SDK cancels the request and reports `SERVER_STOPPED`.
+Events arrive in order. `sequence` starts at 1 and rises by 1. If a number is missing, the SDK cancels the request and reports `SERVER_STOPPED`.
 
 | `type` | Fields | Meaning |
 |---|---|---|
@@ -275,7 +299,7 @@ A client must ignore event types and fields that it does not know.
 | `MODEL_LOAD_FAILED` | No | The model cannot start on this phone | Tell the person |
 | `NOT_ENOUGH_MEMORY` | Yes | Too little free memory | Try later |
 | `TOO_HOT` | Yes | Android reports the thermal status severe or higher | Wait `retryAfterMs`: 60,000 |
-| `BUSY` | Yes | Your app or the queue has no free place, your app started 30 requests in a minute, or it is paused after two crashes | Wait `retryAfterMs`: 2,000 for a place, else the time that is left |
+| `BUSY` | Yes | Your app or the queue has no free place, your app started 60 requests in a minute, or it is paused after two crashes | Wait `retryAfterMs`: 2,000 for a place, else the time that is left |
 | `TIMEOUT` | Yes | `timeout_ms` passed | Try again, or ask for less |
 | `ENGINE_FAILED` | Yes | The engine stopped during the answer | Send the request once more |
 | `INTERNAL` | No | A fault in Nimbus AI | Report it with the `requestId` |
@@ -290,7 +314,7 @@ The SDK adds these codes itself:
 | `CANNOT_START` | The phone did not let Nimbus AI start in 10 seconds. Ask the person to open Nimbus AI and to allow autostart |
 | `SERVER_STOPPED` | Nimbus AI stopped after a part of the answer had arrived, or again after the retry |
 
-If the server stops before any reasoning, text or tool call arrives, the SDK reconnects and sends the request once more. It cannot tell a crash from a force-stop by the person. The SDK repeats nothing else: your app decides, with `retryable` and `retryAfterMs`. If no final event arrives within `timeout_ms` plus 10 seconds, the SDK reports `SERVER_STOPPED`.
+If the server stops before any reasoning, text or tool call arrives, the SDK reconnects and sends the request once more. It cannot tell a crash from a force-stop by the person. The repeat has the same `requestId`. The SDK repeats nothing else: your app decides, with `retryable` and `retryAfterMs`. If no final event arrives within `timeout_ms` plus 10 seconds, the SDK reports `SERVER_STOPPED`.
 
 ## Status
 
@@ -306,12 +330,12 @@ If the server stops before any reasoning, text or tool call arrives, the SDK rec
 
 ## Embeddings
 
-`nimbus.embed(texts, dimensions)` returns one normalized vector for each text, in order, with `embeddingModelId` and `dimensions`. Store both beside your vectors. Vectors of different models or sizes cannot be compared: if `embeddingModelId` changes, make the vectors again. Without an installed embedding model, the call fails with `NO_MODEL`.
+`nimbus.embed(texts, dimensions, priority)` returns one normalized vector for each text, in order, with `embeddingModelId` and `dimensions`. Store both beside your vectors. Vectors of different models or sizes cannot be compared: if `embeddingModelId` changes, make the vectors again. Without an installed embedding model, the call fails with `NO_MODEL`. Use `Priority.BACKGROUND` when you build an index, so that it does not delay a search.
 
 | Limit | Value |
 |---|---|
 | Texts for each request | 64 |
-| Length of a text | 8,000 characters and 2,048 tokens. A longer text fails with `INPUT_TOO_LARGE` |
+| Length of a text | 8,000 characters and 2,048 tokens. A longer text fails with `INPUT_TOO_LARGE`. If the tokens are too many, `requiredTokens` holds the exact count |
 | `dimensions` | 128, 256, 512, 768. Default 768 |
 
 ## Test your app
@@ -354,20 +378,22 @@ oneway interface INimbusCallback {
 
 `getInfo()` returns `{"apiVersion": 1, "appVersion": "2.0.0", "access": true, "granted": ["CHAT"]}`. `getStatus()` returns the object in [Status](#status), or `{"error": {"code": "ACCESS_REQUIRED"}}`.
 
-1. Add the package to your manifest. Without it, Android 11 and later hide Nimbus AI from your app.
+1. Add the package to your manifest. Without it, Android hides Nimbus AI from your app.
 
    ```xml
    <queries><package android:name="com.nimbus.ai.runtime" /></queries>
    ```
 
 2. Check the signing certificate of `com.nimbus.ai.runtime` before every bind and before you open the Allow screen. Its SHA-256 is `6b8360fc0d6159882b48774fec82db680eaf9a5ce2164d7a31f031dc9a0a573a`. On Android 9 and later, use `PackageManager.hasSigningCertificate`. On Android 8.1, compare the only entry of `GET_SIGNATURES`; refuse a package with more than one.
-3. Bind with the action `com.nimbus.ai.action.SERVE`, `setPackage("com.nimbus.ai.runtime")`, and the flags `BIND_AUTO_CREATE` and `BIND_IMPORTANT`. If no connection arrives in 10 seconds, unbind and report it.
+3. Bind with the action `com.nimbus.ai.action.SERVE`, `setPackage("com.nimbus.ai.runtime")`, and the flags `BIND_AUTO_CREATE` and `BIND_IMPORTANT`. If no connection arrives in half a second, also bind the action `com.nimbus.ai.action.WAKE` with the same package and flags. Some phones freeze Nimbus AI while its screen is in the background, and this wakes it. It gives no interface: unbind it when the first connection arrives. If none arrives in 10 seconds, unbind both and report it.
 4. After the connection, check the signing certificate again, because the app could have been replaced. Then call `getInfo()`. Continue only if `apiVersion` is at least the version you need.
 5. If access is missing, start `com.nimbus.ai.action.ALLOW_APP` with `setPackage("com.nimbus.ai.runtime")` and `startActivityForResult`. Put the permissions in the string array extra `permissions` and your reason, at most 200 characters, in `reason`. `RESULT_OK` holds the string array `granted`. `RESULT_CANCELED` holds the string `code`: `REFUSED` or `UNSUPPORTED_CLIENT`.
 6. Call `respond` with a new UUID as `requestId`. Then write the JSON into the pipe on another thread, and close your end. If you write before the call, a full pipe (about 64 KB) blocks your app.
 7. Check `requestId` and `sequence` on each event. Call `ack` at least once for every 32 events. After 64 events without an `ack`, Nimbus AI waits and joins the text into fewer events. The final event always arrives.
-8. Watch the service with `linkToDeath`. A dead service sends no final event. Unbind and bind again yourself: some phones refuse the automatic restart. Do the same after `onBindingDied`, for example after an update of Nimbus AI.
+8. Watch the service with `linkToDeath`. Before you use a kept connection again, call `pingBinder()`: Android can tell a paused app late that the service stopped. If you send a request again after a stop, keep its `requestId`, so that a crash of both counts only once. A dead service sends no final event. Unbind and bind again yourself: some phones refuse the automatic restart. Do the same after `onBindingDied`, for example after an update of Nimbus AI.
 9. Unbind when you no longer need the model.
+
+To use Nimbus AI Dev in a debug build, write `com.nimbus.ai.runtime.dev` as the package in each step, and check the SHA-256 of the key that signed it. The actions stay the same.
 
 `respond` and `embed` return at once. Errors arrive as a `failed` event, not as an exception.
 
@@ -381,7 +407,13 @@ oneway interface INimbusCallback {
 | A tool call that does not fit in one event | The request fails with `ENGINE_FAILED` |
 | Your app is paused and sends no `ack` | The answer continues in memory until `timeout_ms` |
 
-For `embed`, each vector arrives as an `embedding` event with `index` and `vector`, which is little-endian float32 data in Base64. The `completed` event then holds `embeddingModelId` and `dimensions`.
+The request of `embed`:
+
+```json
+{"input": ["first text", "second text"], "dimensions": 768, "priority": "background", "timeout_ms": 120000}
+```
+
+Only `input` is required. The defaults are those of the SDK, and `priority` and `timeout_ms` work as in `respond`. Each vector arrives as an `embedding` event with `index` and `vector`, which is little-endian float32 data in Base64. The `completed` event then holds `embeddingModelId` and `dimensions`.
 
 ## Compatibility
 
@@ -404,7 +436,7 @@ For `embed`, each vector arrives as an `embedding` event with `index` and `vecto
 | Permissions `CHAT`, `AUDIO`, `EMBEDDINGS` | The same names |
 | Permission `VISION` | `IMAGES` |
 | Permission `SESSIONS` | Not needed. Nimbus AI stores no conversation |
-| `com.nimbus.ai.action.WAKE` | Not needed. Binding starts Nimbus AI |
+| `com.nimbus.ai.action.WAKE` | The same action. The SDK binds it only when the server does not connect |
 | `POST /v1/responses` with `previous_response_id` | `respond` with the whole conversation and the same `conversation_key` |
 | `DELETE /v1/responses/{id}` | Not needed. There is no session to close |
 | `POST /v1/chat/completions` | `respond` |
@@ -415,4 +447,4 @@ For `embed`, each vector arrives as an `embedding` event with `index` and `vecto
 | Binder protocol 3: `openSession`, `sendMessage`, `closeSession` | `respond` |
 | Nimbus AI shortens a long chat | The client shortens it after `CONTEXT_EXCEEDED` |
 
-The 2.0 beta has no 1.x API. An app that uses HTTP, a token, the wake service or protocol 3 stops working until it uses this contract. See [Releases](REQUIREMENTS.md#releases).
+The 2.0 beta has no 1.x API. An app that uses HTTP, a token or protocol 3 stops working until it uses this contract. See [Releases](REQUIREMENTS.md#releases).

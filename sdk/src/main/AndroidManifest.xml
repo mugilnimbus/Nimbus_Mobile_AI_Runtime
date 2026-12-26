@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Without this, Android 11 and later hide Nimbus AI from the app. -->
+    <queries>
+        <package android:name="com.nimbus.ai.runtime" />
+    </queries>
+</manifest>

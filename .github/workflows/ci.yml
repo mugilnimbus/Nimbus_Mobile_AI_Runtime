@@ -1,0 +1,37 @@
+# Tests each change without a phone: unit tests, the contract examples, a shrunk release build and the architecture model.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Unit tests, SDK archive, sample and release build
+        run: >
+          ./gradlew --no-daemon
+          :sdk:testDebugUnitTest :sdk-testing:testDebugUnitTest :ai-runtime:testDebugUnitTest
+          sdkZip :sample:assembleDebug :ai-runtime:assembleRelease
+          --dependency-verification=strict
+      - name: Build a client app from the integration guide
+        run: python3 scripts/check_guide.py && ./gradlew --no-daemon -p var/guide :app:testDebugUnitTest :app:assembleDebug
+      - name: Check the APK
+        run: scripts/check-apk.sh ai-runtime/build/outputs/apk/release/ai-runtime-release-unsigned.apk
+      - name: Check the architecture model
+        run: node docs/architecture/check.mjs

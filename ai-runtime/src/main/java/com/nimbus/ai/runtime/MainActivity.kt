@@ -3,6 +3,7 @@ package com.nimbus.ai.runtime
 import android.app.ActivityManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -80,13 +81,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.activity.viewModels
+import com.nimbus.ai.runtime.control.ServerSettings
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -96,11 +97,23 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.SettingsBrightness
 
 class MainActivity : ComponentActivity() {
+    private val vm: RuntimeViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val appearance = AppearanceStore(this)
-        setContent { RuntimeTheme(appearance) { RuntimeApplication() } }
+        setContent { RuntimeTheme(appearance) { RuntimeApplication(vm) } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.screenVisible(true)
+    }
+
+    override fun onStop() {
+        vm.screenVisible(false)
+        super.onStop()
     }
 }
 
@@ -122,11 +135,11 @@ private enum class RuntimeTab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun RuntimeApplication(vm: RuntimeViewModel = viewModel()) {
+private fun RuntimeApplication(vm: RuntimeViewModel) {
     val state by vm.state.collectAsState()
-    val metrics by vm.metrics.collectAsState()
     var tab by rememberSaveable { mutableStateOf(RuntimeTab.HOME) }
     val snackbar = remember { SnackbarHostState() }
+    BackHandler(tab != RuntimeTab.HOME) { tab = RuntimeTab.HOME }
     val density = LocalDensity.current
     val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
     val backdrop = rememberBackdropState()
@@ -150,15 +163,15 @@ private fun RuntimeApplication(vm: RuntimeViewModel = viewModel()) {
                 snackbarHost = {
                     SnackbarHost(snackbar, Modifier.padding(bottom = if (keyboardVisible) 0.dp else RuntimeNavigationContentPadding.calculateBottomPadding()))
                 },
-                topBar = { RuntimeHeader(tab, state.serving, metrics) }
+                topBar = { RuntimeHeader(tab, state) }
             ) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {
                     when (tab) {
-                        RuntimeTab.HOME -> HomeScreen(state, metrics, onChat = { tab = RuntimeTab.CHAT }, onModels = { tab = RuntimeTab.MODELS }, onApps = { tab = RuntimeTab.APPS }, onLoad = vm::load, onUnload = { vm.unload() })
+                        RuntimeTab.HOME -> HomeScreen(state, onChat = { tab = RuntimeTab.CHAT }, onModels = { tab = RuntimeTab.MODELS }, onLoad = vm::load, onUnload = vm::unload, onRetryGpu = vm::retryGpu)
                         RuntimeTab.CHAT -> ChatScreen(state, vm, navigationVisible = !keyboardVisible, onModels = { tab = RuntimeTab.MODELS })
                         RuntimeTab.MODELS -> ModelsScreen(state, vm)
-                        RuntimeTab.APPS -> AppsScreen()
-                        RuntimeTab.SETTINGS -> SettingsScreen(state.settings, vm::updateSettings, vm::clearChat)
+                        RuntimeTab.APPS -> AppsScreen(state, vm::removeApp)
+                        RuntimeTab.SETTINGS -> SettingsScreen(state.server.settings, vm::updateSettings)
                     }
                 }
             }
@@ -172,7 +185,7 @@ private fun RuntimeApplication(vm: RuntimeViewModel = viewModel()) {
 }
 
 @Composable
-private fun RuntimeHeader(tab: RuntimeTab, active: InstalledModel?, metrics: RuntimeMetrics) {
+private fun RuntimeHeader(tab: RuntimeTab, state: RuntimeUiState) {
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -182,31 +195,31 @@ private fun RuntimeHeader(tab: RuntimeTab, active: InstalledModel?, metrics: Run
         Column(Modifier.weight(1f)) {
             Text(if (tab == RuntimeTab.HOME) "Nimbus AI" else tab.label, color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
-                active?.name ?: "No model chosen",
+                state.serving?.name ?: if (state.connected) "No model chosen" else "Starting",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
                 color = Aurora.colors.muted
             )
         }
-        RuntimeStatusMark(metrics, active != null)
+        RuntimeStatusMark(state)
     }
 }
 
-/** State as a mark and a word: green when ready, the accent while busy, red on a problem. */
+/** State as a mark and a word: green when ready, the accent while busy. */
 @Composable
-private fun RuntimeStatusMark(metrics: RuntimeMetrics, hasModel: Boolean) {
+private fun RuntimeStatusMark(state: RuntimeUiState) {
+    val hasModel = state.serving != null
     // Idle with a model means ready: the model loads on the first request.
-    val label = when (metrics.phase) {
-        RuntimePhase.GENERATING -> "Answering"
-        RuntimePhase.LOADING -> "Loading"
-        RuntimePhase.ERROR -> "Problem"
+    val label = when {
+        !state.connected -> "Starting"
+        state.loading -> "Loading"
+        state.answering -> "Answering"
         else -> if (hasModel) "Ready" else "No model"
     }
-    val mark = when (metrics.phase) {
-        RuntimePhase.READY, RuntimePhase.IDLE -> if (hasModel) RuntimeGreen else Aurora.colors.muted
-        RuntimePhase.ERROR -> RuntimeRed
-        else -> MaterialTheme.colorScheme.primary
+    val mark = when {
+        state.busy -> MaterialTheme.colorScheme.primary
+        else -> if (state.connected && hasModel) RuntimeGreen else Aurora.colors.muted
     }
     Row(
         Modifier.glass(RoundedCornerShape(50)).padding(horizontal = 11.dp, vertical = 6.dp),
@@ -230,7 +243,7 @@ private fun RuntimeDock(selected: RuntimeTab, backdrop: BackdropState, onSelect:
             .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
             .height(66.dp)
             .clip(shape)
-            .backdropBlur(backdrop, 24.dp, aurora.glassStrong.copy(alpha = aurora.glassStrong.alpha * .8f), aurora.glassStrong.copy(alpha = .94f).compositeOver(aurora.background))
+            .backdropBlur(backdrop, 24.dp, aurora.glassStrong.copy(alpha = aurora.glassStrong.alpha * .8f))
             .border(BorderStroke(1.dp, aurora.glassEdge), shape)
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -268,16 +281,19 @@ private fun RuntimeDock(selected: RuntimeTab, backdrop: BackdropState, onSelect:
 @Composable
 private fun ModelsScreen(state: RuntimeUiState, vm: RuntimeViewModel) {
     val importModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importModel) }
-    val metrics by vm.metrics.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = RuntimeNavigationContentPadding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "model-storage") {
             RuntimeHeroCard {
                 Text("Your private model library", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Text("${readableSize(state.freeBytes)} free · up to 4 GB per model · ${state.installed.size} installed", color = Aurora.colors.muted)
-                OutlinedButton(onClick = { importModel.launch(arrayOf("application/octet-stream", "*/*")) }, enabled = !state.working, modifier = Modifier.fillMaxWidth()) { Text("Import a .litertlm model") }
+                state.server.fileWork?.let {
+                    Text(it)
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                OutlinedButton(onClick = { importModel.launch(arrayOf("application/octet-stream", "*/*")) }, enabled = state.server.fileWork == null, modifier = Modifier.fillMaxWidth()) { Text("Import a .litertlm model") }
             }
         }
-        state.download?.let { download ->
+        state.server.download?.let { download ->
             item(key = "active-download") {
                 RuntimeCard {
                     Text("Downloading ${publicModels.firstOrNull { it.id == download.modelId }?.title ?: "model"}", fontWeight = FontWeight.Bold)
@@ -288,20 +304,21 @@ private fun ModelsScreen(state: RuntimeUiState, vm: RuntimeViewModel) {
             }
         }
         if (state.installed.isNotEmpty()) item(key = "installed-heading") {
-            SectionLabel("Installed models", "One model is in memory at a time and answers every app. With none loaded, the default model answers.")
+            SectionLabel("Installed models", "One model is in memory at a time. The default model answers every app, unless you load another one.")
         }
         items(modelListOrder(state.installed, state.serving?.id), key = { modelListKey("installed", it.id) }) { model ->
             ModelCard(
                 model = model,
-                isDefault = state.active?.id == model.id,
+                isDefault = state.server.defaultId == model.id,
                 isLoaded = state.loadedId == model.id,
-                backend = metrics.backend,
-                busy = state.loading || metrics.phase == RuntimePhase.GENERATING || metrics.phase == RuntimePhase.LOADING,
+                isDamaged = model.id in state.server.damaged,
+                backend = state.server.engine.backend.orEmpty(),
+                busy = state.busy,
                 vm = vm
             )
         }
         item(key = "catalog-heading") { SectionLabel("Download models", "Downloads continue through Android when you leave this page") }
-        items(publicModels.sortedByDescending { it.id == vm.recommendedModelId }, key = { modelListKey("catalog", it.id) }) { model -> CatalogModelCard(model, state, vm) }
+        items(publicModels.sortedByDescending { it.id == RECOMMENDED_MODEL }, key = { modelListKey("catalog", it.id) }) { model -> CatalogModelCard(model, state, vm) }
         item(key = "model-bottom-space") { Spacer(Modifier.height(24.dp)) }
     }
 }
@@ -311,6 +328,7 @@ private fun ModelCard(
     model: InstalledModel,
     isDefault: Boolean,
     isLoaded: Boolean,
+    isDamaged: Boolean,
     backend: String,
     busy: Boolean,
     vm: RuntimeViewModel
@@ -325,20 +343,22 @@ private fun ModelCard(
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 when {
                     isLoaded -> StatusMark("Loaded · $backend", RuntimeGreen)
+                    isDamaged -> StatusMark("File changed", RuntimeRed)
                     model.isRetiredPack -> StatusMark("Not used", Aurora.colors.muted)
                 }
                 if (isDefault) StatusMark("Default", MaterialTheme.colorScheme.primary)
             }
         }
         val role = when {
-            model.isEmbedding -> "Used by apps for search (/v1/embeddings)"
+            isDamaged -> "This file is not the one that was installed, so Nimbus AI does not use it. Remove it, then download or import it again."
+            model.isEmbedding -> "Used by apps for search"
             model.isRetiredPack -> "Nimbus AI does not use the NPU any more. Remove this pack to free ${readableSize(model.bytes)}."
             else -> null
         }
         role?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         Text("${model.license} · ${model.source}\nSHA-256 ${model.sha256.take(16)}…", style = MaterialTheme.typography.bodySmall, color = Aurora.colors.muted)
         if (role == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (isLoaded) OutlinedButton(onClick = { vm.unload() }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Unload") }
+            if (isLoaded) OutlinedButton(onClick = vm::unload, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Unload") }
             else OutlinedButton(onClick = { vm.load(model.id) }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Load") }
             if (!isDefault) OutlinedButton(onClick = { vm.activate(model.id) }, modifier = Modifier.weight(1f)) { Text("Set as default") }
         }
@@ -377,12 +397,12 @@ private fun CatalogModelCard(model: CatalogModel, state: RuntimeUiState, vm: Run
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (installed) StatusMark("Installed", RuntimeGreen)
-                if (model.id == vm.recommendedModelId) StatusMark("Recommended", MaterialTheme.colorScheme.primary)
+                if (model.id == RECOMMENDED_MODEL) StatusMark("Recommended", MaterialTheme.colorScheme.primary)
             }
         }
         Text(model.description, style = MaterialTheme.typography.bodyMedium)
         Text(model.deviceNote, style = MaterialTheme.typography.bodySmall, color = Aurora.colors.muted)
-        if (!installed) OutlinedButton(onClick = { vm.download(model) }, enabled = state.download == null, modifier = Modifier.fillMaxWidth()) {
+        if (!installed) OutlinedButton(onClick = { vm.download(model) }, enabled = state.server.download == null, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.Download, null, Modifier.size(18.dp))
             Text(" Download and install")
         }
@@ -399,21 +419,20 @@ internal fun StatusMark(label: String, color: Color) {
 }
 
 @Composable
-private fun SettingsScreen(settings: RuntimeSettings, update: (RuntimeSettings) -> Unit, clearChat: () -> Unit) {
-    var systemPrompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
+private fun SettingsScreen(settings: ServerSettings, update: (ServerSettings) -> Unit) {
+    var systemPrompt by remember(settings.tryItInstructions) { mutableStateOf(settings.tryItInstructions) }
     var advanced by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = RuntimeNavigationContentPadding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "presets") { PresetPicker(settings, update) }
         item(key = "appearance") { AppearanceCard() }
         item(key = "assistant-settings") { RuntimeCard {
             Text("Chat instruction", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            OutlinedTextField(value = systemPrompt, onValueChange = { systemPrompt = it.take(4000) }, label = { Text("How the Chat tab's assistant should behave") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = systemPrompt, onValueChange = { systemPrompt = it.take(ServerSettings.MAX_INSTRUCTIONS) }, label = { Text("How the Chat tab's assistant should behave") }, minLines = 3, modifier = Modifier.fillMaxWidth())
             Text("Only the Chat tab uses this. Each connected app sends its own instruction.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (systemPrompt != settings.systemPrompt) GradientButton("Save instruction", onClick = { update(settings.copy(systemPrompt = systemPrompt)) }, modifier = Modifier.fillMaxWidth())
-            OutlinedButton(onClick = clearChat, modifier = Modifier.fillMaxWidth()) { Text("Clear the current chat") }
+            if (systemPrompt != settings.tryItInstructions) GradientButton("Save instruction", onClick = { update(settings.copy(tryItInstructions = systemPrompt)) }, modifier = Modifier.fillMaxWidth())
         } }
         item(key = "advanced-toggle") { RuntimeCard { ExpandHeader("Advanced", advanced) { advanced = !advanced } } }
-        if (advanced) item(key = "inference-heading") { SectionLabel("Engine", "Speed, memory use and answer style") }
+        if (advanced) item(key = "inference-heading") { SectionLabel("Engine", "Speed and memory use. A change applies to the next answer.") }
         if (advanced) item(key = "inference-settings") { RuntimeCard {
             Text("Backend", fontWeight = FontWeight.Bold)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -424,42 +443,16 @@ private fun SettingsScreen(settings: RuntimeSettings, update: (RuntimeSettings) 
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text("Vision component backend", fontWeight = FontWeight.Bold)
-            BackendChoices(settings.visionBackend) { update(settings.copy(visionBackend = it)) }
-            Text("Audio component backend", fontWeight = FontWeight.Bold)
-            BackendChoices(settings.audioBackend) { update(settings.copy(audioBackend = it)) }
-            SettingSlider("Memory per conversation", settings.contextTokens.toFloat(), 512f..16384f, "${settings.contextTokens} tokens") { update(settings.copy(contextTokens = it.toInt())) }
-            SettingSlider("Longest answer", settings.maxOutputTokens.toFloat(), 32f..8192f, "${settings.maxOutputTokens} tokens") { update(settings.copy(maxOutputTokens = it.toInt())) }
-            SettingSlider("Creativity (temperature)", settings.temperature.toFloat(), 0f..2f, "%.2f".format(settings.temperature)) { update(settings.copy(temperature = it.toDouble())) }
-            SettingSlider("Top P", settings.topP.toFloat(), 0.05f..1f, "%.2f".format(settings.topP)) { update(settings.copy(topP = it.toDouble())) }
-            SettingSlider("Top K", settings.topK.toFloat(), 1f..100f, settings.topK.toString()) { update(settings.copy(topK = it.toInt())) }
-            OutlinedTextField(value = settings.seed.toString(), onValueChange = { it.toIntOrNull()?.let { seed -> update(settings.copy(seed = seed)) } }, label = { Text("Random seed") }, modifier = Modifier.fillMaxWidth())
-            ToggleRow("Faster writing (MTP)", "Predicts several tokens at once; about 65% faster on Gemma 4", settings.enableMtp) { update(settings.copy(enableMtp = it)) }
-            ToggleRow("Keep the model loaded", "Answers start sooner; the model keeps its memory while idle", settings.keepWarm) { update(settings.copy(keepWarm = it)) }
-            SettingSlider("Unload after idle minutes (0 = never)", settings.idleUnloadMinutes.toFloat(), 0f..60f, settings.idleUnloadMinutes.toString()) { update(settings.copy(idleUnloadMinutes = it.toInt())) }
-            ToggleRow("Prefill model preface", "Precompute the model response preface when LiteRT supports it", settings.prefillPrefaceOnInit) { update(settings.copy(prefillPrefaceOnInit = it)) }
-            ToggleRow("Structured response format", "Enable the model bundle's native response-format support", settings.enableResponseFormat) { update(settings.copy(enableResponseFormat = it)) }
-            ToggleRow("Thinking mode", "Allow a compatible model to spend a separate bounded thinking budget", settings.thinkingEnabled) { update(settings.copy(thinkingEnabled = it)) }
-            if (settings.thinkingEnabled) {
-                SettingSlider("Thinking budget", settings.thinkingTokenBudget.toFloat(), 0f..8192f, "${settings.thinkingTokenBudget} tokens") { update(settings.copy(thinkingTokenBudget = it.toInt())) }
+            Text("Memory per conversation", fontWeight = FontWeight.Bold)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ServerSettings.CONTEXT_CHOICES.forEach { tokens -> FilterChip(selected = settings.contextTokens == tokens, onClick = { update(settings.copy(contextTokens = tokens)) }, label = { Text("${tokens / 1024}K tokens") }) }
             }
+            Text("Gemma 4 E4B takes about 4.4 GB with 4K, 5.4 GB with 8K and 8 GB with 16K.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ToggleRow("Faster writing (MTP)", "Predicts several tokens at once; about 65% faster on Gemma 4", settings.mtp) { update(settings.copy(mtp = it)) }
+            IdleTime(settings.idleMinutes) { update(settings.copy(idleMinutes = it)) }
         } }
-        if (advanced) item(key = "resource-heading") { SectionLabel("Limits", "How many apps, conversations and requests the runtime accepts") }
-        if (advanced) item(key = "resource-settings") { RuntimeCard {
-            MetricRow("Native decoding workers", "1 (LiteRT safety limit)")
-            Text("Requests from different apps share one serialized engine. Queue and session limits prevent memory spikes while preserving retained sessions.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SettingSlider("Queued requests", settings.maxQueuedRequests.toFloat(), 0f..16f, settings.maxQueuedRequests.toString()) { update(settings.copy(maxQueuedRequests = it.toInt())) }
-            SettingSlider("Open sessions", settings.maxOpenSessions.toFloat(), 1f..32f, settings.maxOpenSessions.toString()) { update(settings.copy(maxOpenSessions = it.toInt())) }
-            SettingSlider("Sessions per app", settings.maxSessionsPerClient.toFloat(), 1f..16f, settings.maxSessionsPerClient.toString()) { update(settings.copy(maxSessionsPerClient = it.toInt())) }
-            SettingSlider("Request timeout", settings.requestTimeoutSeconds.toFloat(), 30f..900f, "${settings.requestTimeoutSeconds} seconds") { update(settings.copy(requestTimeoutSeconds = it.toInt())) }
-            SettingSlider("History rotation", settings.historyRotationMessages.toFloat(), 2f..48f, "${settings.historyRotationMessages} messages") { update(settings.copy(historyRotationMessages = it.toInt())) }
-            SettingSlider("Retained after rotation", settings.retainedHistoryMessages.toFloat(), 0f..12f, "${settings.retainedHistoryMessages} messages") { update(settings.copy(retainedHistoryMessages = it.toInt())) }
-            SettingSlider("Images per request", settings.maxImages.toFloat(), 1f..4f, settings.maxImages.toString()) { update(settings.copy(maxImages = it.toInt())) }
-            SettingSlider("Attachment size", settings.maxAttachmentMegabytes.toFloat(), 1f..100f, "${settings.maxAttachmentMegabytes} MB") { update(settings.copy(maxAttachmentMegabytes = it.toInt())) }
-            SettingSlider("Text attachment", settings.maxTextAttachmentCharacters.toFloat(), 1000f..500000f, "${settings.maxTextAttachmentCharacters} chars") { update(settings.copy(maxTextAttachmentCharacters = it.toInt())) }
-        } }
-        item(key = "privacy-card") { RuntimeCard { Text("Privacy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); Text("The model runs on this phone. The internet is used only when you download a model. Other apps need your permission on the Apps tab.", color = Aurora.colors.muted) } }
-        item(key = "restore-defaults") { OutlinedButton(onClick = { systemPrompt = RuntimeSettings().systemPrompt; update(RuntimeSettings()) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Restore, null); Text(" Restore all Runtime defaults") } }
+        item(key = "privacy-card") { RuntimeCard { Text("Privacy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); Text("The model runs on this phone. The internet is used only when you download a model.", color = Aurora.colors.muted) } }
+        item(key = "restore-defaults") { OutlinedButton(onClick = { systemPrompt = ServerSettings().tryItInstructions; update(ServerSettings()) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Restore, null); Text(" Restore the default settings") } }
         item(key = "settings-bottom-space") { Spacer(Modifier.height(24.dp)) }
     }
 }
@@ -509,19 +502,15 @@ private fun AppearanceCard() {
     }
 }
 
+/** The value moves with the finger, and the server gets it when the finger leaves. */
 @Composable
-private fun BackendChoices(selected: RuntimeBackend, change: (RuntimeBackend) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        RuntimeBackend.entries.forEach { backend ->
-            FilterChip(selected = selected == backend, onClick = { change(backend) }, label = { Text(backend.name) })
-        }
+private fun IdleTime(minutes: Int, change: (Int) -> Unit) {
+    var shown by remember(minutes) { mutableStateOf(minutes.toFloat()) }
+    Row {
+        Text("Unload after idle time", Modifier.weight(1f))
+        Text(if (shown.toInt() == 0) "Never" else "${shown.toInt()} min", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
     }
-}
-
-@Composable
-private fun SettingSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, change: (Float) -> Unit) {
-    Row { Text(label, Modifier.weight(1f)); Text(shown, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) }
-    Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = change, valueRange = range)
+    Slider(value = shown.coerceAtMost(60f), onValueChange = { shown = it }, onValueChangeFinished = { change(shown.toInt()) }, valueRange = 0f..60f)
 }
 
 @Composable
@@ -530,11 +519,6 @@ private fun ToggleRow(title: String, description: String, checked: Boolean, chan
         Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.SemiBold); Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Switch(checked, change)
     }
-}
-
-@Composable
-private fun MetricRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant); Text(value, fontWeight = FontWeight.SemiBold) }
 }
 
 @Composable

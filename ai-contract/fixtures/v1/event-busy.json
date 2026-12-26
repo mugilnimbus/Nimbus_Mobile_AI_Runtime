@@ -1,0 +1,7 @@
+{
+  "type": "failed",
+  "code": "BUSY",
+  "message": "Full",
+  "retryable": true,
+  "retryAfterMs": 2000
+}

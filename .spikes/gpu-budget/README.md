@@ -44,7 +44,7 @@ The stop came near 50 °C. The log does not name the reason, so heat is the prob
 
 ## Decision
 
-E4B is the default on phones with 12 GB of memory or more, with its own targets. See the [decision log](../../docs/project/DECISION_LOG.md).
+E4B is the default on phones with 12 GB of memory or more, with its own targets. See the [decision log](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/blob/v1.3.0-beta.1/docs/project/DECISION_LOG.md).
 
 ## Open
 

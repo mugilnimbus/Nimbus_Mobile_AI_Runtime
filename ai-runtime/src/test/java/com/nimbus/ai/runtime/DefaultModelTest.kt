@@ -16,11 +16,9 @@ class DefaultModelTest {
     private val pack = model("pack", accelerates = "gemma-4-e2b-it")
 
     @Test
-    fun aPhoneWith12GbGetsE4bAndASmallerPhoneGetsE2b() {
-        assertEquals(e4b.id, recommendedModelId(15_847_501_824)) // 16 GB, the reference phone
-        assertEquals(e4b.id, recommendedModelId(11_300_000_000)) // 12 GB
-        assertEquals(e2b.id, recommendedModelId(7_700_000_000)) // 8 GB
-        assertTrue(publicModels.map { it.id }.containsAll(listOf(recommendedModelId(0), recommendedModelId(Long.MAX_VALUE))))
+    fun everyPhoneGetsE4b() {
+        assertEquals(e4b.id, RECOMMENDED_MODEL)
+        assertTrue(publicModels.any { it.id == RECOMMENDED_MODEL })
     }
 
     @Test

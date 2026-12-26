@@ -10,15 +10,14 @@ android {
 
     defaultConfig {
         applicationId = "com.nimbus.ai.runtime"
-        minSdk = 27
+        minSdk = 35
         targetSdk = 35
-        versionCode = 34
-        versionName = "1.3.0-beta.1"
+        versionCode = 35
+        versionName = "2.0.0-beta.1"
+        // No phone with Android 15 needs another processor type, and the models run only on this one.
+        ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["appLabel"] = "Nimbus AI"
-        manifestPlaceholders["inferencePermission"] = "com.nimbus.ai.permission.USE_INFERENCE"
-        buildConfigField("int", "ENDPOINT_PORT", "8765")
-        buildConfigField("String", "ENDPOINT_SOCKET", "\"nimbus-runtime\"")
     }
 
     // Release signing comes from the environment, so the key never enters git. The release workflow
@@ -35,16 +34,17 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = false
+            // Leaves out unused code, mostly icons. Names stay, so a crash report can be read: proguard-rules.pro.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
-        // The dev app: `assembleDebug -Pdev`. It installs beside the release app, with its own data, models and port.
-        if (providers.gradleProperty("dev").isPresent) debug {
+        // The dev app: `assembleDebug -Pdev`. It installs beside the release app, with its own data and models.
+        // `assembleRelease -Pdev` is the same app with the shrunk code of a release.
+        if (providers.gradleProperty("dev").isPresent) configureEach {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
             manifestPlaceholders["appLabel"] = "Nimbus AI Dev"
-            manifestPlaceholders["inferencePermission"] = "com.nimbus.ai.permission.USE_INFERENCE.dev"
-            buildConfigField("int", "ENDPOINT_PORT", "8766")
-            buildConfigField("String", "ENDPOINT_SOCKET", "\"nimbus-runtime-dev\"")
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -53,7 +53,7 @@ android {
     // brings lint back.
     lint { checkReleaseBuilds = false }
 
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures { compose = true; buildConfig = true; aidl = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -69,8 +69,12 @@ kotlin {
     }
 }
 
+// It helps only with renamed code, and its tool cannot read the Java 25 class files of LiteRT-LM.
+composeCompiler { includeComposeMappingFile = false }
+
 dependencies {
     implementation(project(":ai-contract"))
+    implementation(project(":sdk"))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
@@ -86,6 +90,7 @@ dependencies {
     // crashes at the end of every generation with NoSuchMethodError.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     debugImplementation("androidx.compose.ui:ui-tooling")

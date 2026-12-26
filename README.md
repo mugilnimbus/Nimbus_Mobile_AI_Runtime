@@ -2,213 +2,108 @@
 
 **How can an Android app use a language model when its data must never leave the phone?**
 
-Nimbus AI is an Android app that runs language models on the phone and serves them to other apps as a local endpoint. Prompts, attachments and responses stay on the device.
+Nimbus AI runs one language model on the phone and answers the apps that you allow. A follow-up question gets its first word in about 0.3 seconds, and no question, picture or answer leaves the phone.
 
-How it works: Nimbus AI loads one model with LiteRT-LM and keeps an isolated session for each calling app. Apps connect through an OpenAI-compatible endpoint on `127.0.0.1` after the user allows them, or through a Binder interface if they share Nimbus AI's signing key.
+It keeps one model on the graphics chip (GPU), gives each app its turn, and talks to the apps through Binder, Android's own channel between apps.
 
-## Install
+**[Download the app](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/releases)**
 
-1. On the phone, open the [latest release](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/releases/latest) and download `nimbus-ai-<version>.apk`.
-2. Open the file and allow the install when Android asks.
-3. Open Nimbus AI, go to **Models**, and download the model marked **Recommended**: Gemma 4 E4B (3.3 GB) on a phone with 12 GB of memory or more, Gemma 4 E2B (2.4 GB) on others.
-4. To let another app use the model, turn the endpoint on in **Apps**. The app asks you once on an Allow screen.
-
-An update installs over the old version and keeps the models. A debug build from source has a different key: Android refuses to update it with a release APK, and uninstalling it deletes the downloaded models.
+<p>
+  <img src="docs/images/home.png" width="240" alt="Home: the model is loaded, with its speed and the phone's temperature">
+  <img src="docs/images/chat.png" width="240" alt="Chat: an answer with a numbered list, and the used tokens">
+</p>
 
 ## What it does
 
-- Download a supported model, with a pinned revision and a SHA-256 check, or import a local model file.
-- Chat with the model in the Nimbus AI app, with text, image or audio input when the model supports it.
-- Serve any app through an OpenAI-compatible endpoint, after the user allows that app on a consent screen.
-- Serve same-signature apps through a Binder session API: open a session, send messages, stream ordered events, cancel, close.
-- Keep each client's sessions separate by Android user ID (UID), so two apps cannot read or close each other's sessions.
-- Report status, token counts and generation time to the client.
+- Answers text, pictures and sound with Gemma 4, on the phone.
+- Lets you decide which apps can use the model, and what each one can send.
+- Serves several apps: they take turns, and an app where you wait goes before background work.
+- Calls the tools of an app, and answers in a fixed JSON shape when the app needs it.
+- Makes text vectors for search, without waiting for a running answer.
+- Frees the memory after 5 idle minutes, or sooner when the phone needs it.
+- Has a chat of its own, so you can try the model first.
 
-Nimbus AI runs inference only. It never executes a client's tools and has no access to a client's data.
+## What you need
 
-## Status
-
-| Item | State |
+| Item | Need |
 |---|---|
-| Version | 1.2.0 |
-| Supported models | Gemma 4 E2B and E4B (LiteRT-LM, GPU or CPU); EmbeddingGemma 2 |
-| Client apps | Any app the user allows (local endpoint); apps signed with the same certificate (Binder) |
-| First client | [Venusta](https://github.com/mugilnimbus/Venusta) |
+| Phone | Android 15 or later, 64-bit ARM |
+| Memory | 12 GB or more for Gemma 4 E4B, the recommended model |
+| Storage | 3.5 GB for the model |
 
-**Planned:** a published client SDK.
+## Install
 
-## Requirements
+1. On the phone, open the [releases](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/releases) and download `nimbus-ai-<version>.apk`.
+2. Open the file. If Android asks, allow the install.
+3. Open Nimbus AI, go to **Models**, and download the model marked **Recommended**.
+4. Go to **Chat** and ask something.
 
-- Android 8.1 or later.
-- Enough free memory and storage for the chosen model.
+An update installs over the old version and keeps your models and your allowed apps.
 
-## Local endpoint
+**From 1.x to 2.0:** first ask the makers of your other apps if they support Nimbus AI 2.0. An app that uses the old connection stops working after this update.
 
-Turn the endpoint on in the **Apps** tab. An app asks for access with the intent `com.nimbus.ai.action.REQUEST_ACCESS`; the user sees an Allow screen, and the app gets a token that lasts 24 hours.
+## Use it from another app
 
-```python
-from openai import OpenAI
-client = OpenAI(base_url="http://127.0.0.1:8765/v1", api_key="nrt_...")
-client.chat.completions.create(model="gemma-4-e2b-it", messages=[{"role": "user", "content": "Hello"}])
-```
-
-Apps never choose the model. Nimbus AI ignores the `model` field and answers with the model you chose:
-
-| You do in the Models tab | Which model answers apps |
-|---|---|
-| Nothing loaded | The **Default** model; it loads on the next request |
-| **Load** a model | That model, until you unload it or it unloads after the idle time in Settings |
-| **Unload** | The default model again |
-
-Only one model is in memory at a time. An app reads which model answers, and whether it is loaded, from `GET /v1/nimbus/status`.
-
-| Path | Does |
-|---|---|
-| `GET /v1/models` | Lists the model that answers now, and the embedding model |
-| `POST /v1/responses` | OpenAI Responses API: native tool calls, `previous_response_id`, JSON-schema replies, streaming |
-| `DELETE /v1/responses/{id}` | Closes the chat that a response belongs to |
-| `POST /v1/chat/completions` | Chat, with streaming, image and audio parts |
-| `POST /v1/nimbus/sessions` | Opens a session that keeps its context on the phone |
-| `GET /v1/nimbus/status` | The model that answers: `modelId`, `model`, `loaded`, `backend`, `isDefaultModel`, `capabilities`, `contextTokens`, `contextWindow` |
-| `POST /v1/embeddings` | Text embeddings for search and RAG; install EmbeddingGemma 2 in the Models tab first |
-
-For search, embed documents with the prefix `title: none | text: ` and queries with `task: search result | query: `, as the EmbeddingGemma model card recommends. Vectors are normalized, so the dot product is the cosine similarity. `dimensions` may be 128, 256, 512 or 768.
-
-The endpoint listens only on `127.0.0.1`, refuses web pages, and stores only a hash of each token. The design and security checks are in [ENDPOINT_DESIGN.md](docs/project/ENDPOINT_DESIGN.md).
-
-## Binder API
-
-The Binder interface is in `ai-contract/`. Its package is `com.nimbus.mobile:nimbus-ai-contract`.
-
-| Method | Does |
-|---|---|
-| `getStatusJson` | Returns the protocol version, model, capabilities and metrics |
-| `openSession` | Opens a session with a system prompt and sampling limits |
-| `getSessionStatusJson` | Returns the state of one session |
-| `sendMessage` | Sends a user or tool message and streams events to a callback |
-| `cancelSessionRequest` | Cancels a running request |
-| `closeSession` | Closes a session and frees it |
-
-The full protocol, session rules and limits are in [AI_RUNTIME.md](docs/AI_RUNTIME.md).
+1. In the other app, choose the feature that needs the model.
+2. Read who asks and why on the Allow screen, then select **Allow**.
+3. To stop an app, open **Apps** in Nimbus AI and select **Remove**.
 
 ## Results
 
-All results come from one phone. Method, every run, and the commands to reproduce them: [bench/results/](bench/results/).
+2.0.0-beta.1 · Gemma 4 E4B on the GPU · 8,192 tokens of context · Xiaomi 15 Ultra (Snapdragon 8 Elite, 16 GB), Android 17 · one phone
 
-### Test device
-
-| Part | Specification |
+| Case | Measured |
 |---|---|
-| Phone | Xiaomi 15 Ultra, global model 25010PN30G |
-| Chipset | Qualcomm Snapdragon 8 Elite (SM8750), 3 nm |
-| CPU | 8 Oryon cores: 2 at 4.32 GHz, 6 at 3.53 GHz |
-| GPU | Adreno 830 |
-| RAM | 16 GB LPDDR5X, 8,533 Mbps (15.5 GB visible to Android) |
-| Storage | 512 GB UFS 4.1 |
-| Battery | 5,410 mAh rated, silicon-carbon; 4,842 mAh learned capacity on this phone |
-| Software | Android 17, Xiaomi HyperOS 4.0, Linux kernel 6.6 |
+| First word of a follow-up in a chat | 0.32 s or less in 19 of 20 |
+| First word when the model must load first | 9.1 to 9.4 s |
+| First answer about a picture | 1.5 s, then 0.6 s for the next question |
+| Facts found in a list of 150 payments | 12 of 12 |
+| Right tool with the right values | 10 of 10 |
+| Receipts read into JSON without a mistake | 7 of 8 |
 
-### Battery: tokens from one charge
+The method is in [bench/README.md](bench/README.md).
 
-Runtime 1.1.3 · Gemma 4 E2B with 16-bit numbers · chat answers back to back for 10 minutes · phone unplugged, screen on
+## Need to know
 
-| Backend | Output tokens per 5,000 mAh | Above idle only | Speed after 10 min |
-|---|---|---|---|
-| GPU | about 518,000 | about 561,000 | 61 tok/s (from 63) |
+- Answers can be wrong. Check important facts.
+- One model answers at a time. With several apps, some wait.
+- A model in memory uses about 5.4 GB. If the phone does not have it free, Nimbus AI says so and does not load.
+- Long answers use battery and warm the phone. When Android reports that the phone is too hot, Nimbus AI pauses.
+- Nimbus AI keeps no chats of other apps, and lists only the time, length and ending of their requests.
+- It uses the internet only when you download a model.
+- Other models can be imported as `.litertlm` files, but they are not tested.
 
-"Above idle only" subtracts what the phone draws with the screen on and no model loaded (160 mA), so it counts only the model's share of the battery.
+## Troubleshooting
 
-| State | Average current | Battery per hour |
-|---|---|---|
-| No model loaded | 160 mA | 3.3 % |
-| Model loaded on the GPU, no requests | 190 mA | 4.0 % |
-| Chat without pause on the GPU | 2,087 mA | 43 % |
-
-Nimbus AI unloads an idle model after 5 minutes, or 2 minutes in Battery saver.
-
-Later versions run E2B with 32-bit numbers, because it misread long chats with 16. This costs battery. Test app with LiteRT-LM 0.21.0 · 8K context · runs of 70 to 90 s · calculated from tokens per mAh:
-
-| Model | Output tokens per 5,000 mAh, explanation | Output tokens per 5,000 mAh, story |
-|---|---|---|
-| E2B, 32-bit | about 367,000 | about 250,000 |
-| E4B, 16-bit | about 248,000 | about 175,000 |
-
-### Against runtime 1.0.0
-
-Same phone, same benchmark app and inputs, phone unplugged. Every row is the GPU.
-
-| Workload | 1.0.0 first token | 1.1.3 first token | 1.0.0 decode tok/s | 1.1.3 decode tok/s |
-|---|---|---|---|---|
-| Finance assistant (1,459-token prompt) | 725 ms | 726 ms | 47 | **65** |
-| Chat | 157 ms | **139 ms** | 48 | **63** |
-| Follow-up in an open session | 211 ms | **131 ms** | 99 | 97 |
-| Image question | 995 ms | **808 ms** | 61 | **70** |
-| Audio question | **668 ms** | 1,485 ms | 51 | 52 |
-
-| Measure | 1.0.0 | 1.1.3 |
-|---|---|---|
-| Peak runtime memory | 995 MB | 910 MB |
-| Battery drain while idle | Not measured | Measured, table above |
-| Sustained use for 10 minutes | Not measured | Measured, table above |
-
-Between the two versions the GPU engine moved from LiteRT-LM 0.16.1 to 0.21.0. Audio's first token is slower than in 1.0.0.
-
-### Tests
-
-80 unit tests pass, 0 fail. The debug and release builds pass strict dependency verification.
-
-| Test suite | Tests |
+| You see | Do this |
 |---|---|
-| Runtime model contract | 11 |
-| Session protocol | 11 |
-| Chat presentation | 8 |
-| Engine life | 7 |
-| Endpoint security | 6 |
-| Model adoption | 6 |
-| Model in use | 6 |
-| Reply ending | 4 |
-| Backend crash guard | 3 |
-| Carried chat | 3 |
-| Control mark | 3 |
-| Embedding input | 3 |
-| Session context | 3 |
-| Mini json | 2 |
-| Trim memory | 2 |
-| Caller left | 1 |
-| Gpu precision | 1 |
+| "Not enough free memory" | Close large apps, or choose 4K under **Settings › Advanced**, then try again |
+| The first answer takes 10 seconds | The model loads. The next answers are faster. **Settings › Fast** keeps it loaded |
+| "GPU turned off after a crash" | On **Home**, select **Try the GPU again** |
+| **File changed** on a model | Remove it in **Models**, and download it again |
+| A download does not finish with the app closed | Open Nimbus AI. It checks and installs the model |
+| Another app says that Nimbus AI did not start | Open Nimbus AI once. On Xiaomi phones, also allow **Autostart** in the phone's app settings |
+| Another app says that it has no access | Start its feature again, and select **Allow** |
+| "The phone is too hot" | Wait a few minutes |
+| Android refuses the update | The installed app is a build with another key. An uninstall also deletes its models |
 
-## Development
+More causes are in the [runbook](docs/RUNBOOK.md).
 
-| Folder | Holds |
+## Docs
+
+| Reader | Page |
 |---|---|
-| `ai-runtime/` | Nimbus AI Android app (`com.nimbus.ai.runtime`) |
-| `ai-contract/` | The AIDL client contract library |
-| `bench/` | Benchmark app and script; see [bench/README.md](bench/README.md) |
-| `docs/` | Protocol, product intent, architecture and decisions |
+| Developer of a client app | [Integration guide](docs/INTEGRATION.md): from an empty project to a first answer |
+| | [Client contract](docs/API.md): every field, limit, event and error |
+| Developer of Nimbus AI | [Development](docs/DEVELOPMENT.md), [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md), [decisions](docs/adr/), [security](docs/SECURITY.md) |
+| Maintainer | [Releasing](docs/RELEASING.md), [runbook](docs/RUNBOOK.md) |
+| Everyone | [Changelog](CHANGELOG.md) |
 
-Requirements: JDK 17 and Android SDK Platform 35. Get the code with `git clone https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime.git`.
+## Credits and license
 
-| Task | Command |
-|---|---|
-| Unit tests | `./gradlew :ai-runtime:testDebugUnitTest --dependency-verification=strict` |
-| Publish the contract to the `.packages` folder beside this repository | `./gradlew :ai-contract:publishReleasePublicationToNimbusContractRepository` |
-| Build the debug APK (Linux or macOS) | `./gradlew :ai-runtime:assembleDebug`, then `adb install -r ai-runtime/build/outputs/apk/debug/ai-runtime-debug.apk` |
-| Build the APK (Windows helper) | `scripts\build-apk.ps1 -NoVersionBump` |
-| Dev app, installed beside the released app | `./gradlew :ai-runtime:assembleDebug -Pdev` builds Nimbus AI Dev (`com.nimbus.ai.runtime.dev`, port 8766). It keeps its own models and serves [Venusta Dev](https://github.com/mugilnimbus/Venusta/blob/main/docs/DEVELOPMENT.md#dev-app) |
-| Check a release APK: its engine libraries, size and package name | `scripts/check-apk.sh <file.apk>` |
-| Beta | After the dev app passes its checks, set `versionName` to a beta version, such as `1.3.0-beta.1`, raise `versionCode`, describe the changes under Unreleased in `CHANGELOG.md`, then push the tag `v<version>`. The release workflow publishes a pre-release |
-| Release | Set `versionName` in `ai-runtime/build.gradle.kts`, add its section to `CHANGELOG.md`, then push the tag `v<version>`. The release workflow builds the signed APK and creates the GitHub Release |
-
-Without `-NoVersionBump`, the helper advances the patch version and version code. It writes APKs to the ignored `var/dist/` folder. Set `NIMBUS_CONTRACT_REPOSITORY` to publish the contract to another local folder.
-
-## Credits
-
-| Used | For | License |
+| Part | From | License |
 |---|---|---|
-| LiteRT-LM | On-device inference engine | Apache-2.0 |
-| Gemma 4 E2B and E4B | Supported models, downloaded by the user | Gemma Terms of Use |
-| Kotlin, Jetpack Compose | Android app | Apache-2.0 |
+| Engine | [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) | Apache-2.0 |
+| Models | [Gemma 4 and EmbeddingGemma 2](https://huggingface.co/litert-community) | Apache-2.0 |
 
-## License
-
-[Apache-2.0](LICENSE). Models keep their own licenses.
+Nimbus AI has the [Apache-2.0](LICENSE) license.

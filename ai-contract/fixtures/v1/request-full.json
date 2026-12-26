@@ -1,0 +1,72 @@
+{
+  "instructions": "Answer from the tool results only.",
+  "input": [
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_image",
+          "file": 0
+        },
+        {
+          "type": "input_audio",
+          "file": 1
+        },
+        {
+          "type": "input_text",
+          "text": "What does this receipt say?"
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "I look."
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_1",
+      "name": "find_entry",
+      "arguments": "{\"amount\":4.5}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "call_1",
+      "output": "{\"found\":false}"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "name": "find_entry",
+      "description": "Finds an entry by amount",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "amount"
+        ]
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "max_output_tokens": 512,
+  "temperature": 0.2,
+  "top_p": 0.9,
+  "top_k": 20,
+  "seed": 7,
+  "reasoning_tokens": 256,
+  "conversation_key": "chat-42",
+  "priority": "background",
+  "timeout_ms": 120000
+}

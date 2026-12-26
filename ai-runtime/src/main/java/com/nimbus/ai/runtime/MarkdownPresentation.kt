@@ -3,7 +3,7 @@ package com.nimbus.ai.runtime
 sealed interface MarkdownBlock {
     data class Heading(val level: Int, val text: String) : MarkdownBlock
     data class Paragraph(val text: String) : MarkdownBlock
-    data class ListItems(val ordered: Boolean, val items: List<String>) : MarkdownBlock
+    data class ListItems(val ordered: Boolean, val items: List<String>, val first: Int = 1, val level: Int = 0) : MarkdownBlock
     data class Quote(val text: String) : MarkdownBlock
     data class Code(val language: String, val text: String) : MarkdownBlock
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock
@@ -56,20 +56,22 @@ fun parseMarkdownBlocks(source: String): List<MarkdownBlock> {
             continue
         }
 
-        val bullet = Regex("^\\s*[-+*]\\s+(.+)$")
-        val ordered = Regex("^\\s*\\d+[.)]\\s+(.+)$")
+        val bullet = Regex("^(\\s*)[-+*]\\s+(.+)$")
+        val ordered = Regex("^(\\s*)\\d+[.)]\\s+(.+)$")
         val firstBullet = bullet.matchEntire(line)
         val firstOrdered = ordered.matchEntire(line)
         if (firstBullet != null || firstOrdered != null) {
             val orderedList = firstOrdered != null
             val pattern = if (orderedList) ordered else bullet
+            val indent = line.length - line.trimStart().length
             val items = mutableListOf<String>()
             while (index < lines.size) {
-                val match = pattern.matchEntire(lines[index]) ?: break
-                items += match.groupValues[1].trim()
+                val match = pattern.matchEntire(lines[index])?.takeIf { it.groupValues[1].length == indent } ?: break
+                items += match.groupValues[2].trim()
                 index++
             }
-            blocks += MarkdownBlock.ListItems(orderedList, items)
+            val number = if (orderedList) line.trim().takeWhile(Char::isDigit).toIntOrNull() ?: 1 else 1
+            blocks += MarkdownBlock.ListItems(orderedList, items, number, minOf(indent / 2, 3))
             continue
         }
 
@@ -89,22 +91,9 @@ fun parseMarkdownBlocks(source: String): List<MarkdownBlock> {
             paragraph += lines[index].trim()
             index++
         }
-        blocks += MarkdownBlock.Paragraph(paragraph.joinToString(" "))
+        blocks += MarkdownBlock.Paragraph(paragraph.joinToString("\n"))
     }
     return blocks
-}
-
-fun readableMathText(source: String): String {
-    var text = source
-        .replace("\\beta", "β").replace("\\alpha", "α").replace("\\gamma", "γ")
-        .replace("\\delta", "δ").replace("\\epsilon", "ε").replace("\\theta", "θ")
-        .replace("\\lambda", "λ").replace("\\mu", "μ").replace("\\sigma", "σ")
-        .replace("\\times", "×").replace("\\cdot", "·").replace("\\pm", "±")
-        .replace("\\le", "≤").replace("\\ge", "≥").replace("\\neq", "≠")
-        .replace("\\(", "").replace("\\)", "").replace("\\[", "").replace("\\]", "")
-    text = Regex("(?<!\\\\)\\$([^$\n]+)\\$").replace(text) { it.groupValues[1] }
-    val subscripts = mapOf('0' to '₀', '1' to '₁', '2' to '₂', '3' to '₃', '4' to '₄', '5' to '₅', '6' to '₆', '7' to '₇', '8' to '₈', '9' to '₉')
-    return Regex("_([0-9]+)").replace(text) { match -> match.groupValues[1].map { subscripts[it] ?: it }.joinToString("") }
 }
 
 private fun startsBlock(lines: List<String>, index: Int): Boolean {

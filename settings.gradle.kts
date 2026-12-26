@@ -23,6 +23,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "NimbusAIRuntime"
 include(":ai-contract")
+include(":sdk")
+include(":sdk-testing")
+include(":sample")
 include(":ai-runtime")
-include(":bench")
-project(":bench").projectDir = file("bench/app")

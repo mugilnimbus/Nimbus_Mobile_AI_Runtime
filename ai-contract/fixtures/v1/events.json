@@ -1,0 +1,40 @@
+[
+  {
+    "type": "queued",
+    "position": 2
+  },
+  {
+    "type": "loading",
+    "modelName": "Gemma 4 E4B"
+  },
+  {
+    "type": "started"
+  },
+  {
+    "type": "reasoning_delta",
+    "text": "Hm"
+  },
+  {
+    "type": "text_delta",
+    "text": "Hello"
+  },
+  {
+    "type": "tool_call",
+    "call_id": "call_1",
+    "name": "find_entry",
+    "arguments": "{\"amount\":4.5}"
+  },
+  {
+    "type": "completed",
+    "finishReason": "tool_calls",
+    "usage": {
+      "inputTokens": 1510,
+      "cachedInputTokens": 1459,
+      "outputTokens": 38,
+      "contextUsedTokens": 1548,
+      "contextTokens": 8192
+    },
+    "modelId": "gemma-4-e4b-it",
+    "backend": "GPU"
+  }
+]

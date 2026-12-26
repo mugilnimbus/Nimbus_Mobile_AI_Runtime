@@ -1,7 +1,5 @@
 package com.nimbus.ai.runtime
 
-internal const val MAX_STREAMED_RESPONSE_CHARACTERS = 120_000
-
 data class ModelResponsePresentation(
     val answer: String,
     val reasoning: String,
@@ -43,7 +41,7 @@ fun finalChatMessage(raw: String): ChatMessageContent {
     val presentation = presentModelResponse(raw)
     val answer = presentation.answer.ifBlank {
         if (presentation.hasReasoning) {
-            "The model reached its response limit before producing a final answer. Try a shorter question or increase Maximum response in Settings."
+            "The model reached its response limit before producing a final answer. Try a shorter question."
         } else {
             "The model returned no readable answer."
         }
@@ -51,25 +49,13 @@ fun finalChatMessage(raw: String): ChatMessageContent {
     return ChatMessageContent(answer, presentation.reasoning.takeIf(String::isNotBlank).orEmpty())
 }
 
-data class ChatMessageContent(val answer: String, val reasoning: String)
-
-class BoundedStreamingText(private val maximumCharacters: Int = MAX_STREAMED_RESPONSE_CHARACTERS) {
-    private val text = StringBuilder()
-
-    init {
-        require(maximumCharacters > 0)
-    }
-
-    fun append(chunk: String): String {
-        if (chunk.isEmpty()) return text.toString()
-        require(text.length + chunk.length <= maximumCharacters) {
-            "The generated response exceeded the safe display limit. Reduce Maximum response in Settings."
-        }
-        text.append(chunk)
-        return text.toString()
-    }
-
-    fun value(): String = text.toString()
+/** The model's message for what it wrote, or none if it was stopped before its first word. */
+internal fun writtenMessage(raw: String, reasoning: String = ""): List<ChatMessage> {
+    if (raw.isBlank()) return emptyList()
+    val content = finalChatMessage(raw)
+    return listOf(ChatMessage(java.util.UUID.randomUUID().toString(), false, content.answer, reasoning.trim().ifEmpty { content.reasoning }, written = raw))
 }
+
+data class ChatMessageContent(val answer: String, val reasoning: String)
 
 fun modelListKey(section: String, id: String): String = "$section:$id"

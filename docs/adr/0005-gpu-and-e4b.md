@@ -15,7 +15,7 @@
 
 ## Decision
 
-LiteRT-LM on the GPU, with the CPU as the fallback. Gemma 4 E4B is the default on every phone. E2B stays as an optional download, without tests or targets. The measurements are in the [decision log](../project/DECISION_LOG.md).
+LiteRT-LM on the GPU, with the CPU as the fallback. Gemma 4 E4B is the default on every phone. E2B stays as an optional download, without tests or targets. The measurements are in the [decision log](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/blob/v1.3.0-beta.1/docs/project/DECISION_LOG.md).
 
 ## Alternatives
 

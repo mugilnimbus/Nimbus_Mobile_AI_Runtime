@@ -1,14 +1,19 @@
 package com.nimbus.ai.runtime
 
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,21 +30,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -56,8 +57,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -70,17 +72,14 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material3.IconButton
 import androidx.compose.ui.graphics.compositeOver
 
 @Composable
 internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationVisible: Boolean, onModels: () -> Unit) {
     var prompt by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let { uri -> vm.addAttachment(uri, ModelCapability.VISION) } }
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let { uri -> vm.addAttachment(uri, ModelCapability.AUDIO) } }
-    val partialBucket = state.partialText.length / 160
+    val partialBucket = (state.partialText.length + state.partialReasoning.length) / 160
+    val pickPictures = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { if (it.isNotEmpty()) vm.attach(it) }
 
     fun submit() {
         if (prompt.isNotBlank() && state.serving != null && !state.generating) {
@@ -106,7 +105,7 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationV
                 item(key = "no-model") {
                     RuntimeHeroCard {
                         Text("Choose a model to start", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text("Download a small text model, or Gemma 4 for image and audio chat.", color = Aurora.colors.muted)
+                        Text("Download Gemma 4 E4B, the recommended model.", color = Aurora.colors.muted)
                         GradientButton("Open the model library", onClick = onModels, modifier = Modifier.fillMaxWidth())
                     }
                 }
@@ -117,34 +116,58 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationV
                             NimbusLogo(28.dp)
                             Text("Private on-device chat", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         }
-                        Text("Prompts and attachments stay on this phone. Answers can still be inaccurate, so verify important information.", color = Aurora.colors.muted)
-                        Text(
-                            if (state.serving.capabilities == setOf(ModelCapability.TEXT)) "${state.serving.name} is text-only. Choose a vision/audio model to attach media."
-                            else "This model accepts ${state.serving.capabilities.joinToString { it.name.lowercase() }} input.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Text("Your messages stay on this phone. Answers can still be inaccurate, so verify important information.", color = Aurora.colors.muted)
                     }
                 }
             }
             items(state.messages, key = { it.id }) { message ->
                 if (message.fromUser) UserBubble(message) else AssistantBubble(message.text, message.reasoning, false)
             }
-            if (state.partialText.isNotEmpty()) item(key = "streaming-response") { StreamingAssistantBubble(state.partialText) }
-            else if (state.generating) item(key = "loading-response") { ThinkingIndicator("Loading the model and preparing your answer…") }
+            if (state.partialText.isNotEmpty()) item(key = "streaming-response") { StreamingAssistantBubble(state.partialText, state.partialReasoning) }
+            else if (state.partialReasoning.isNotEmpty()) item(key = "thinking") { ThinkingIndicator("Thinking: " + state.partialReasoning.takeLast(120).substringAfterLast('\n').trim()) }
+            else if (state.generating) item(key = "loading-response") { ThinkingIndicator(state.waitingFor) }
         }
+        if (!state.generating) ChatTools(state, onPicture = { pickPictures.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, vm)
         ChatComposer(
             prompt,
             { prompt = it.take(80_000) },
             state,
             navigationVisible,
-            { imagePicker.launch("image/*") },
-            { audioPicker.launch("audio/*") },
-            vm::removeAttachment,
             ::submit,
             vm::stop
         )
     }
+}
+
+/** What belongs to the next message, and the size of this chat. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChatTools(state: RuntimeUiState, onPicture: () -> Unit, vm: RuntimeViewModel) {
+    val serving = state.serving ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (state.attached.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.attached.forEachIndexed { index, picture ->
+                Box(Modifier.clickable(onClickLabel = "Remove this picture") { vm.detach(index) }) {
+                    Thumbnail(picture, 56.dp)
+                    Icon(Icons.Default.Close, "Remove picture ${index + 1}", Modifier.align(Alignment.TopEnd).size(20.dp).background(Aurora.colors.background.copy(alpha = .8f), CircleShape).padding(2.dp))
+                }
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if ("image" in serving.inputs) AssistChip(onClick = onPicture, enabled = state.attached.size < 4, label = { Text("Picture") }, leadingIcon = { Icon(Icons.Default.Image, null, Modifier.size(18.dp)) })
+            FilterChip(state.thinkFirst, onClick = { vm.thinkFirst(!state.thinkFirst) }, label = { Text("Think first") }, leadingIcon = { Icon(if (state.thinkFirst) Icons.Default.Check else Icons.Default.Psychology, null, Modifier.size(18.dp)) })
+            if (state.messages.isNotEmpty()) AssistChip(onClick = vm::clearChat, label = { Text("New chat") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
+        }
+        if (state.usedTokens != null && state.contextTokens != null) {
+            Text("%,d of %,d tokens used".format(state.usedTokens, state.contextTokens), style = MaterialTheme.typography.labelSmall, color = Aurora.colors.muted)
+        }
+    }
+}
+
+@Composable
+private fun Thumbnail(jpeg: ByteArray, size: Dp) {
+    val picture = remember(jpeg) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = 8 })?.asImageBitmap() } ?: return
+    Image(picture, "Picture", Modifier.size(size).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
 }
 
 @Composable
@@ -154,22 +177,22 @@ private fun UserBubble(message: ChatMessage) {
             Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp)).background(auroraGradient()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (message.attachments.isNotEmpty()) Text(message.attachments.joinToString(" · ") { "${it.capability.name.lowercase()} ${it.name}" }, style = MaterialTheme.typography.labelMedium, color = Aurora.colors.onGradient.copy(alpha = .8f))
-            Text(message.text, color = Aurora.colors.onGradient)
+            if (message.pictures.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { message.pictures.forEach { Thumbnail(it, 64.dp) } }
+            SelectionContainer { Text(message.text, color = Aurora.colors.onGradient) }
         }
     }
 }
 
 @Composable
-private fun StreamingAssistantBubble(rawText: String) {
+private fun StreamingAssistantBubble(rawText: String, reasoning: String) {
     val presentation = presentModelResponse(rawText)
     if (presentation.hasReasoning && !presentation.reasoningComplete && presentation.answer.isBlank()) ThinkingIndicator("Thinking privately on this phone…")
-    else AssistantBubble(presentation.answer, presentation.reasoning, true)
+    else AssistantBubble(presentation.answer, reasoning.ifEmpty { presentation.reasoning }, true)
 }
 
 @Composable
 private fun AssistantBubble(answer: String, reasoning: String, streaming: Boolean) {
-    var showReasoning by remember(reasoning) { mutableStateOf(false) }
+    var showReasoning by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
         Surface(
             shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp),
@@ -186,7 +209,7 @@ private fun AssistantBubble(answer: String, reasoning: String, streaming: Boolea
                             Icon(if (showReasoning) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
                         }
                     }
-                    if (showReasoning) Text(reasoning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (showReasoning) RichMarkdown(reasoning)
                 }
                 if (answer.isNotBlank()) RichMarkdown(answer)
                 if (streaming) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -215,10 +238,10 @@ private fun RichMarkdown(source: String) {
                         forceBold = true
                     )
                     is MarkdownBlock.Paragraph -> InlineMarkdownText(block.text)
-                    is MarkdownBlock.ListItems -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    is MarkdownBlock.ListItems -> Column(Modifier.padding(start = (block.level * 16).dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         block.items.forEachIndexed { index, item ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                                Text(if (block.ordered) "${index + 1}." else "•", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Text(if (block.ordered) "${block.first + index}." else "•", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 InlineMarkdownText(item, Modifier.weight(1f))
                             }
                         }
@@ -322,14 +345,9 @@ private fun ChatComposer(
     onPrompt: (String) -> Unit,
     state: RuntimeUiState,
     navigationVisible: Boolean,
-    onImage: () -> Unit,
-    onAudio: () -> Unit,
-    onRemoveAttachment: (String) -> Unit,
     onSubmit: () -> Unit,
     onStop: () -> Unit
 ) {
-    val capabilities = state.serving?.capabilities.orEmpty()
-    var attachmentMenuOpen by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -337,18 +355,6 @@ private fun ChatComposer(
             .padding(bottom = if (navigationVisible) 94.dp else 0.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (state.attachments.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                state.attachments.forEach { attachment ->
-                    AssistChip(
-                        onClick = { onRemoveAttachment(attachment.path) },
-                        label = { Text(attachment.name, maxLines = 1) },
-                        leadingIcon = { Icon(if (attachment.capability == ModelCapability.VISION) Icons.Default.AddPhotoAlternate else Icons.Default.AudioFile, null, Modifier.size(18.dp)) },
-                        trailingIcon = { Icon(Icons.Default.Close, "Remove attachment", Modifier.size(18.dp)) }
-                    )
-                }
-            }
-        }
         val composerShape = RoundedCornerShape(30.dp)
         val aurora = Aurora.colors
         Box(
@@ -365,36 +371,11 @@ private fun ChatComposer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box {
-                        IconButton(
-                            onClick = { attachmentMenuOpen = true },
-                            enabled = !state.generating && capabilities.any { it == ModelCapability.VISION || it == ModelCapability.AUDIO },
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Icon(Icons.Default.Add, "Add image or audio", tint = if (!state.generating && capabilities.any { it == ModelCapability.VISION || it == ModelCapability.AUDIO }) MaterialTheme.colorScheme.onSurface else aurora.muted.copy(alpha = .5f))
-                        }
-                        DropdownMenu(expanded = attachmentMenuOpen, onDismissRequest = { attachmentMenuOpen = false }) {
-                            if (ModelCapability.VISION in capabilities) {
-                                DropdownMenuItem(
-                                    text = { Text("Add image") },
-                                    leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, null) },
-                                    onClick = { attachmentMenuOpen = false; onImage() }
-                                )
-                            }
-                            if (ModelCapability.AUDIO in capabilities) {
-                                DropdownMenuItem(
-                                    text = { Text("Add audio") },
-                                    leadingIcon = { Icon(Icons.Default.AudioFile, null) },
-                                    onClick = { attachmentMenuOpen = false; onAudio() }
-                                )
-                            }
-                        }
-                    }
                     OutlinedTextField(
                         value = prompt,
                         onValueChange = onPrompt,
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text(if (state.serving == null) "Choose a model first" else "Message ${state.serving.name}") },
+                        placeholder = { Text(if (state.serving == null) "Choose a model first" else "Message ${state.serving.name.substringBefore(" ·")}") },
                         enabled = state.serving != null && !state.generating,
                         minLines = 1,
                         maxLines = 4,

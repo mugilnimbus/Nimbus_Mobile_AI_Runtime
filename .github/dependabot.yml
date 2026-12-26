@@ -1,0 +1,10 @@
+# A Gradle update also needs new lock files and checksums: docs/DEVELOPMENT.md, "Change a dependency".
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+  - package-ecosystem: gradle
+    directory: /
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 3

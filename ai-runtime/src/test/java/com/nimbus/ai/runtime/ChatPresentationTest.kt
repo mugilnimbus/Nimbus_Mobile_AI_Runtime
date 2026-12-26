@@ -36,15 +36,6 @@ class ChatPresentationTest {
     }
 
     @Test
-    fun `stream buffer is bounded`() {
-        val stream = BoundedStreamingText(5)
-        assertEquals("abc", stream.append("abc"))
-        assertEquals("abcde", stream.append("de"))
-        val failure = runCatching { stream.append("f") }.exceptionOrNull()
-        assertTrue(failure is IllegalArgumentException)
-    }
-
-    @Test
     fun `model sections never reuse lazy list keys`() {
         assertFalse(modelListKey("installed", "same") == modelListKey("catalog", "same"))
     }
@@ -74,4 +65,41 @@ class ChatPresentationTest {
         assertEquals("Intercept (β₀), slope (β₁), error (ε)", readableMathText("Intercept ($\\beta_0$), slope ($\\beta_1$), error ($\\epsilon$)"))
     }
 
+    @Test
+    fun `formulas become plain text`() {
+        assertEquals("48175", readableMathText("$\\mathbf{48175}$"))
+        assertEquals("x = (a + b)/2 ≤ 3", readableMathText("$$ x = \\frac{a + b}{2} \\le 3 $$"))
+        assertEquals("(x)² + 10¹²", readableMathText("\\(\\left(x\\right)^2 + 10^{12}\\)"))
+        assertEquals("√2 is 1.41", readableMathText("$\\sqrt{2}$ is 1.41"))
+    }
+
+    @Test
+    fun `prices, names and code are not formulas`() {
+        listOf("It costs \$5 and \$6.", "\$5, \$10 or \$20", "file_1 and user_id_22", "`\$x_1\$` stays", "C:\\temp\\new_2").forEach { assertEquals(it, readableMathText(it)) }
+    }
+
+    @Test
+    fun `a numbered list goes on after its details`() {
+        val blocks = parseMarkdownBlocks("1. One\n   - detail\n2. Two\n\n3. Three")
+        assertEquals(listOf(1, 1, 2, 3), blocks.map { (it as MarkdownBlock.ListItems).first })
+        assertEquals(listOf(0, 1, 0, 0), blocks.map { (it as MarkdownBlock.ListItems).level })
+    }
+
+    @Test
+    fun `lines of an address stay lines`() = assertEquals("Main St 1\nBerlin", (parseMarkdownBlocks("Main St 1\nBerlin").single() as MarkdownBlock.Paragraph).text)
+
+    @Test
+    fun `an answer goes back to the model exactly as it came`() {
+        val message = writtenMessage(" Hello \n", " why ").single()
+        assertEquals("Hello", message.text)
+        assertEquals("why", message.reasoning)
+        assertEquals(" Hello \n", message.written)
+    }
+
+    @Test
+    fun `an answer stopped before its first word adds no message`() {
+        assertEquals(emptyList<ChatMessage>(), writtenMessage(""))
+        assertEquals(emptyList<ChatMessage>(), writtenMessage(" \n"))
+        assertEquals("Miso", writtenMessage("Miso").single().text)
+    }
 }

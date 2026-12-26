@@ -1,6 +1,6 @@
 # Architecture
 
-Nimbus AI · 2.0 · **Status: design approved, not implemented.** The design of 1.x is in [HIGH_LEVEL_ARCHITECTURE.md](project/HIGH_LEVEL_ARCHITECTURE.md).
+Nimbus AI · 2.0 · **Status: implemented in 2.0.0-beta.1.**
 
 It answers the [requirements](REQUIREMENTS.md) and serves the [client contract](API.md). The [architecture model](architecture/README.md) draws each part and each path of a request: open `docs/architecture/index.html` in a browser.
 
@@ -53,6 +53,8 @@ Picture process: pictures (isolated, only while a request has a picture)
 - An idle model also leaves memory when available memory falls by 1 GB, because `lowMemory` comes too late on HyperOS.
 - Embeddings have their own lane on the CPU, so a search does not wait for an answer on the GPU.
 - One function ends a request. It sends the final event and starts the idle timer again.
+- The server process ends 1 s after the last app and the screen have left, if no model is loaded and no download runs. The next request starts it again.
+- A model file is checked against its checksum again if its size or its time changed.
 - The client interface and the control interface are two services. Only Nimbus AI's own user ID can call the control interface.
 
 ## Token count and context
@@ -66,12 +68,12 @@ Picture process: pictures (isolated, only while a request has a picture)
 
 ## When the server runs in the foreground
 
-A foreground service shows a notification, and Android does not freeze it.
+A foreground service shows a notification, and Android does not freeze it. HyperOS froze the server 4 s after its notification ended. A frozen process cannot unload its model.
 
 | Case | Rule |
 |---|---|
-| A request starts | The server becomes a foreground service of the type `specialUse`, and stops 60 s after the last request |
-| Android refuses, for example because the client is in the background | The request continues as a bound service, with the priority of the client |
+| A request starts | The server becomes a foreground service of the type `specialUse`. It stays one until the model has left memory |
+| Android refuses, for example because the client is in the background | The request continues as a bound service, with the priority of the client. The model leaves memory right after the answer, because Android can freeze the process |
 | No model, no connected app, no download | The process ends |
 
 ## Control interface
@@ -82,6 +84,7 @@ A foreground service shows a notification, and Android does not freeze it.
 |---|---|
 | `void command(String json, ParcelFileDescriptor file)` | One command. `file` is only for `import_model` |
 | `void watch(INimbusStateCallback callback)` | Sends the state at once, and after each change, at most 4 times in a second |
+| `void unwatch(INimbusStateCallback callback)` | Stops the updates. The server counts a watching screen as a connected app |
 
 | `action` | Other fields |
 |---|---|
@@ -91,15 +94,18 @@ A foreground service shows a notification, and Android does not freeze it.
 | `download_model`, `cancel_download` | `model_id` |
 | `import_model` | `name`, and the open file |
 | `set_setting` | `key`, `value` |
+| `retry_gpu` | None. Forgets a GPU crash, so `AUTO` tries the GPU again |
 
 | State field | Content |
 |---|---|
-| `model` | ID, name, loaded, backend, chosen, and the reason of the last unload |
-| `models` | Installed models with size, and `checked` or `not checked` |
+| `engine` | The loaded or loading model, backend, load time, if the person loaded it by hand, and the reason of the last unload |
+| `models`, `default` | Installed models with size and checksum, and the ID of the default model |
 | `download` | Model, bytes, total, state |
+| `file_work` | What an import or a checksum is doing now |
 | `running`, `waiting` | App, start time, number |
-| `recent` | The last 50 requests: app, time, tokens, duration, ending. In memory only, without content |
+| `recent` | The last 50 requests: app, time, tokens, duration, ending. Without content |
 | `apps` | Grants |
+| `gpu_blocked` | `AUTO` uses the CPU, because the GPU crashed the server before |
 | `settings`, `problem` | The settings record, and one error with its code |
 
 A refused command gives a `problem` in the state. The screen never reads a file of the server.
@@ -123,32 +129,28 @@ The server reads the 1.x files once, writes its own record, and leaves the old f
 | Limits for sessions, queue, attachments and time | Leave Settings. They are fixed in [API.md](API.md#request) |
 | Colours and theme | Stay with the screen |
 | Access grants | Kept, also with an expired token. `VISION` becomes `IMAGES`, `SESSIONS` goes away |
-| The key of a grant | 1.x stored one digest of all current keys. It must be equal to the current keys of the app, or, for an app with one key, to an entry in its key history on Android 9 and later |
-| Model files | Stay where they are on Android 11 and later. On older versions they move to private storage, one at a time, if there is space |
+| The key of a grant | 1.x stored one digest of all current keys. It must be equal to the current keys of the app, or, for an app with one key, to an entry in its key history |
+| Model files | Stay where they are |
 
 ## What 2.0 removes from 1.x
 
 | 1.x component | Instead |
 |---|---|
 | HTTP (`EndpointService`), its tokens and `REQUEST_ACCESS` | The Binder contract and the Allow screen |
-| `WakeService` | Binding starts the server |
+| The `WakeService` of 1.x as the way to start the server | Binding starts the server. A smaller one stays, only to wake a frozen app: [ADR 0009](adr/0009-wake-a-frozen-app.md) |
 | Binder protocol 3 (`InferenceService`) | The Binder contract |
 | Chats that the server keeps and shortens | The client sends the whole conversation |
 
 ## Downloads
 
-Android's download manager reports a finished download to a receiver in the server process. The server also looks for a finished download at each start. So the screen does not have to stay open.
+Android's download manager reports a finished download to a receiver in the server process. The server also looks for a finished download at each start. So the screen does not have to stay open. HyperOS does not start a stopped app for this report unless its autostart is on; the next start of the server then installs the model.
 
 ## Open points
 
 | Point | Why it is open | Needed |
 |---|---|---|
-| Memory need of E4B with 4K and 16K | Only 8K was measured in the app. Until then, 4K uses the value of 8K | Slice 4 measures each one, plus a margin |
-| Memory need of an imported model | Not known. Provisional: 1.6 times its file size, from E4B | Slice 4 |
-| Stop a load or the reading of a long chat | Not known if LiteRT-LM can do it. Until then the next request waits | Slice 2 tests it |
-| Foreground service when the client is hidden | Android 12 and later can refuse it | Slice 0 tests it |
-| Delay of the picture process | Not measured | Slice 3 |
-| Control marks in client text, and the rebuild of a long chat | Tested only with a smaller model | Slice 3 repeats both with E4B |
+| Memory need of an imported model | Not known. Provisional: 1.6 times its file size, from E4B | A measurement of the model that someone needs |
+| Stop a load or the reading of a long chat | LiteRT-LM cannot do it. The request ends at once for its app, but the next one waits until the engine is free: up to 8 s with 8K of context | A later LiteRT-LM version |
 
 ## Decisions
 
@@ -162,6 +164,7 @@ Android's download manager reports a finished download to a receiver in the serv
 | [0006](adr/0006-refuse-when-memory-is-short.md) | A load that does not fit is refused |
 | [0007](adr/0007-engine-checks-the-length.md) | The engine checks the length of a conversation, and only its counts are used |
 | [0008](adr/0008-isolated-picture-decoder.md) | Pictures are decoded in an isolated process |
+| [0009](adr/0009-wake-a-frozen-app.md) | The SDK wakes a frozen Nimbus AI |
 
 The threats and their controls are in [SECURITY.md](SECURITY.md).
 
@@ -172,7 +175,7 @@ The threats and their controls are in [SECURITY.md](SECURITY.md).
 | Input | `chat_turns`: instructions, tools and turns of one request, with control marks broken up |
 | Token budget | See [Token count and context](#token-count-and-context) |
 | Output | Text, tool calls, or JSON that LiteRT-LM keeps to the schema. A complete schema reply is checked again before `stop` |
-| Quality | Facts found in a 3,549-token chat ≥ 11 of 12. Tool calls, schema replies and pictures get a threshold when their dataset has run on 1.3 |
+| Quality | Facts found in a 3,549-token chat ≥ 11 of 12. The other thresholds are in [REQUIREMENTS.md](REQUIREMENTS.md), AI-11. The set is `bench/quality.py` |
 | Fallback | The GPU returns an error: the CPU at once. The server process crashed in the engine: the CPU after the next start. An app update, a model change or a phone update gives the GPU a new try. Schema not kept: `ENGINE_FAILED` |
 
 ## What the server reports
@@ -189,33 +192,10 @@ The threats and their controls are in [SECURITY.md](SECURITY.md).
 | Level | Proves | Runs |
 |---|---|---|
 | Unit tests | Queue order, limits, sizes, endings, grants, control marks | On each change, without a phone |
-| Contract tests | Each event, ending and error code, SDK against server and an older SDK against a newer server | On each change, with a test engine |
+| Contract tests | The server and the SDK read the same [example files](../ai-contract/fixtures/README.md) of each API version, so neither can break the other | On each change, without a phone |
 | Phone tests | Processes, Binder, memory, unload, kills, two apps at once | Nimbus AI Dev and the sample client, before each beta |
 | Quality set | Recall, tool calls, schema replies, pictures | On the phone, before each beta |
 | Battery | NFR-001 and NFR-003 | On the phone, before 2.0 |
-
-| Risk | First proof |
-|---|---|
-| The server does not stay alive while the client is visible (NFR-009) | Slice 0, with the sample client for 30 minutes |
-| A request ends twice, or never | Slice 0: a test for each ending, and a kill at each step |
-| One app reads content of another app | Slice 1: two sample clients with the same `conversation_key` |
-| E4B does not reach 45 tokens for each mAh for 10 minutes | Slice 6 |
-
-## Build order
-
-`server/` and `ui/` are packages in `ai-runtime`. `sdk/`, `sdk-testing/` and `sample/` are new modules. The slices run one after the other, because 1.3 holds queue, chats, engine, idle time and memory in one file, `RuntimeEngine.kt`.
-
-| Order | Slice | Owns | Proves |
-|---|---|---|---|
-| 0 | Walking skeleton: AIDL, SDK interface, control interface, `RuntimeEngine.kt` split into the parts, the server process, HTTP and protocol 3 removed. A sample app gets a streamed answer | `ai-contract/`, `sdk/`, `sample/`, manifest, Gradle files, all part interfaces | US-005, US-007, US-009, NFR-018, NFR-004, NFR-008, NFR-009, NFR-010 |
-| 1 | Access: Allow screen, grants and 1.x grants, removal, limits, crash marks | `server/gate/`, `ui/access/` | US-006, US-015, AC-008.6, AC-010.5, AC-010.7, AC-010.8, NFR-012 |
-| 2 | Queue: turns, priority, time limit, cancel, both lanes | `server/queue/`, `server/embed/` | US-010, US-013 |
-| 3 | Conversation: live chat, rebuild, tools, schema, pictures, audio | `server/conversation/`, `server/engine/`, `server/pictures/` | US-001, US-004, US-008, NFR-005, NFR-014 |
-| 4 | Lifecycle, settings, models, downloads | `server/lifecycle/`, `server/control/` | US-002, US-003, US-011, NFR-002, NFR-006, NFR-007 |
-| 5 | Screens: Home, Models, Apps, Settings, Try it | `ui/` | US-014, BASE-10 |
-| 6 | Quality and documents: test sets with thresholds from 1.3, SDK test double, integration guide, runbook, pinned release steps, full phone and battery tests | `sdk-testing/`, `bench/`, `docs/`, `.github/` | US-012, NFR-001, NFR-003, NFR-011, NFR-013, NFR-015 to NFR-017, AI-10, AI-11, BASE-09 |
-
-The 2.0 beta needs all slices. Each slice also brings the tests of its threats in [SECURITY.md](SECURITY.md).
 
 ## Evidence
 

@@ -2,7 +2,6 @@ package com.nimbus.ai.runtime
 
 import android.app.Activity
 import android.content.Context
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -297,7 +296,6 @@ internal fun Modifier.aiGlow(cornerRadius: Dp, spread: Dp = 12.dp): Modifier {
     val aurora = Aurora.colors
     val start = aurora.gradientStart.copy(alpha = .42f).toArgb()
     val end = aurora.gradientEnd.copy(alpha = .42f).toArgb()
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return this
     return drawWithCache {
         val corner = cornerRadius.toPx()
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -361,7 +359,7 @@ internal fun GradientButton(
 
 /**
  * Frosted glass without a library: the screen content is recorded once into a graphics layer, and a glass
- * element draws that layer again, blurred, behind itself. Blur needs Android 12; older phones get a tinted fill.
+ * element draws that layer again, blurred, behind itself.
  * Never write Compose state while drawing here: that redraws the screen in a loop.
  */
 internal class BackdropState(internal val layer: GraphicsLayer) {
@@ -384,19 +382,15 @@ internal fun Modifier.backdropSource(state: BackdropState): Modifier =
 
 /** Draws the blurred content behind this element, then the tint. Clip the element first. */
 @Composable
-internal fun Modifier.backdropBlur(state: BackdropState, radius: Dp, tint: Color, fallback: Color): Modifier {
+internal fun Modifier.backdropBlur(state: BackdropState, radius: Dp, tint: Color): Modifier {
     val blurLayer = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
     return onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val px = radius.toPx()
-            blurLayer.renderEffect = BlurEffect(px, px, TileMode.Clamp)
-            blurLayer.record { translate(state.origin.x - origin.x, state.origin.y - origin.y) { drawLayer(state.layer) } }
-            drawLayer(blurLayer)
-            drawRect(tint)
-        } else {
-            drawRect(fallback)
-        }
+        val px = radius.toPx()
+        blurLayer.renderEffect = BlurEffect(px, px, TileMode.Clamp)
+        blurLayer.record { translate(state.origin.x - origin.x, state.origin.y - origin.y) { drawLayer(state.layer) } }
+        drawLayer(blurLayer)
+        drawRect(tint)
     }
 }
 

@@ -6,13 +6,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Hides the windows of other apps while the Allow screen is open. -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- The runtime serves any app the user allows, and checks on every request that the app is still installed with the same key. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
-
-    <permission
-        android:name="${inferencePermission}"
-        android:protectionLevel="signature" />
 
     <application
         android:allowBackup="false"
@@ -39,27 +36,32 @@
             </intent-filter>
         </activity>
 
-        <service
-            android:name=".InferenceService"
-            android:exported="true"
-            android:permission="${inferencePermission}">
-            <intent-filter>
-                <action android:name="com.nimbus.ai.action.INFERENCE" />
-            </intent-filter>
-        </service>
-
+        <!-- An app opens it to ask the person for access: docs/API.md. -->
         <activity
-            android:name=".AccessActivity"
-            android:exported="true"
+            android:name=".AllowActivity"
             android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Material.Dialog.NoActionBar">
+            android:exported="true">
             <intent-filter>
-                <action android:name="com.nimbus.ai.action.REQUEST_ACCESS" />
+                <action android:name="com.nimbus.ai.action.ALLOW_APP" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
-        <!-- Any app may connect: it only wakes the runtime and offers no calls. -->
+        <!-- The client contract: docs/API.md. Any app may connect, and the service checks who calls in each method. -->
+        <service
+            android:name=".server.NimbusService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:process=":server">
+            <intent-filter>
+                <action android:name="com.nimbus.ai.action.SERVE" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="On-device AI answers for an app the user is using; stops when the model has left memory" />
+        </service>
+
+        <!-- Wakes a frozen Nimbus AI. It has no interface: docs/adr/0009. -->
         <service
             android:name=".WakeService"
             android:exported="true">
@@ -68,21 +70,27 @@
             </intent-filter>
         </service>
 
+        <!-- Decodes pictures of apps without any permission, file or network: docs/adr/0008. -->
         <service
-            android:name=".EndpointService"
+            android:name=".server.pictures.PictureService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Local AI inference endpoint on 127.0.0.1 for apps the user allowed" />
-        </service>
+            android:isolatedProcess="true"
+            android:process=":pictures" />
+
+        <!-- Android's download manager is another app, so this must be exported. Android alone can send the action. -->
+        <receiver
+            android:name=".server.control.DownloadReceiver"
+            android:exported="true"
+            android:process=":server">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The screen's private door to the server process. -->
         <service
-            android:name=".InferenceWorkService"
+            android:name=".server.control.ControlService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="On-device AI answers for an app the user is using; stops a minute after the last answer" />
-        </service>
+            android:process=":server" />
     </application>
 </manifest>

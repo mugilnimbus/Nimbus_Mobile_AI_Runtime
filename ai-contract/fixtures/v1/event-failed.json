@@ -1,0 +1,8 @@
+{
+  "type": "failed",
+  "code": "CONTEXT_EXCEEDED",
+  "message": "Too long",
+  "retryable": false,
+  "requiredTokens": 9001,
+  "contextTokens": 8192
+}

@@ -3,7 +3,7 @@ window.ARCH_MODEL = {
   name: 'Nimbus AI 2.0',
   tier: 3,
   palette: 'violet',
-  note: 'Architecture approved, not built. One app, two processes: the screen and the server. Apps connect through Binder with the SDK.',
+  note: 'Parts with a code path are built. One app, two processes: the screen and the server. Apps connect through Binder with the SDK.',
 
   data: [
     { id: 'request', name: 'Request', fields: { request_id: 'uuid', instructions: 'text', input: 'json', tools: 'json', response_schema: 'json', max_output_tokens: 'integer', conversation_key: 'string', priority: 'enum', timeout_ms: 'integer', files: 'json' } },
@@ -29,7 +29,7 @@ window.ARCH_MODEL = {
       does: 'Sends the whole conversation with each request and shows the answer.' },
 
     { id: 'sdk', kind: 'group', layer: 'plugin', public: true, name: 'Nimbus AI SDK', headline: 'Runs inside the client app',
-      does: 'Connects to the server, checks that it is genuine, and gives the client exactly one ending for each request.',
+      does: 'Connects to the server, checks that it is genuine, and gives the client exactly one ending for each request.', code: 'sdk/src/main/java/com/nimbus/ai/sdk',
       children: [
         { id: 'requests', kind: 'group', name: 'Requests', does: 'Gives the client an ordered answer with one ending.', children: [
             { id: 'accept', kind: 'step', name: 'Take request', in: 'request', out: 'request', does: 'Gives the request an id and opens its pipe.' },
@@ -46,7 +46,7 @@ window.ARCH_MODEL = {
             { id: 'connect', kind: 'decision', name: 'Connected?', test: 'the server connects within 10 s',
               does: 'Binds to the server. Android starts the server process if it is not running.',
               choice: 'The SDK binds again itself', why: 'HyperOS refuses the automatic restart of a crashed service.',
-              rejected: ['A wake service: binding already starts a stopped server, 40 of 40 times'],
+              rejected: ['Only one bind: a server that starts while the phone has the screen of Nimbus AI frozen never answers'],
               branches: { 'server connects': 'sdk.link.send', otherwise: 'sdk.requests.report (error)' } },
             { id: 'send', kind: 'step', name: 'Send request', in: 'request', out: 'request', does: 'Calls the server, then writes the JSON into the pipe.' },
             { id: 'deadline', kind: 'event', name: 'No ending came', trigger: 'The time limit plus 10 s passed without a final event' },
@@ -57,9 +57,9 @@ window.ARCH_MODEL = {
       ] },
 
     { id: 'screen', kind: 'ui', lane: 'top', name: 'Nimbus AI screen', headline: 'Its own process',
-      does: 'Shows what runs and for which app. The person allows apps, chooses models and changes settings here.',
+      does: 'Shows what runs and for which app. The person allows apps, chooses models and changes settings here.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/MainActivity.kt',
       children: [
-        { id: 'access', kind: 'group', name: 'Access', does: 'Asks the person before an app may use the model, and shows the allowed apps.', children: [
+        { id: 'access', kind: 'group', name: 'Access', does: 'Asks the person before an app may use the model, and shows the allowed apps.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/AllowActivity.kt', children: [
             { id: 'ask', kind: 'event', name: 'App asks for access', trigger: 'A client app opens the Allow screen' },
             { id: 'covered', kind: 'decision', name: 'Allow is safe?', test: 'no other window covers the Allow button, and the app does not share its user id',
               branches: { 'safe to allow': 'screen.command', otherwise: 'screen.access.deny (error)' } },
@@ -74,23 +74,23 @@ window.ARCH_MODEL = {
       ] },
 
     { id: 'server', kind: 'group', name: 'Nimbus AI server', headline: 'Its own process, ends when unused',
-      does: 'Answers allowed apps with one model on the GPU.',
+      does: 'Answers allowed apps with one model on the GPU.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server',
       choice: 'Two processes: screen and server', why: 'An engine crash leaves the screen open, and ending the process returns all its memory. Proven 10 of 10.',
       rejected: ['One process: an engine crash closes the screen too', 'Three processes: one more to keep alive, and the SDK already reconnects'],
       children: [
         { id: 'gate', kind: 'group', layer: 'core', public: true, name: 'Gate', headline: 'Who may ask, and one ending each',
-          does: 'Checks every caller and request, and sends every event back.',
+          does: 'Checks every caller and request, and sends every event back.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate',
           children: [
-            { id: 'records', kind: 'group', name: 'Records', does: 'Keeps who is allowed and which app was running at a crash.', children: [
+            { id: 'records', kind: 'group', name: 'Records', does: 'Keeps who is allowed and which app was running at a crash.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/GrantStore.kt', children: [
                 { id: 'grants', kind: 'store', name: 'Access grants', keeps: 'grant', does: 'Keeps the apps that the person allowed. Grants from 1.x are kept.' },
-                { id: 'marks', kind: 'store', name: 'Crash marks', keeps: 'crash_mark', does: 'Holds the running app and its recent crashes, on disk and without content.', rules: ['Only a native crash counts, not an end by Android or by the person'] },
+                { id: 'marks', kind: 'store', name: 'Crash marks', keeps: 'crash_mark', does: 'Holds the running app and its recent crashes, on disk and without content.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/CrashMarks.kt', rules: ['Only a native crash counts, not an end by Android or by the person'] },
                 { id: 'write_grant', kind: 'step', name: 'Change grant', in: 'owner_command', out: 'grant', does: 'Adds or removes the access of one app.' }
             ] },
             { id: 'identify', kind: 'step', name: 'Identify caller', in: 'request', out: 'caller', does: 'Asks Android for the user id, package and key of the caller, on the thread of the call and before anything else.', rules: ['Nimbus AI itself needs no grant, so Try it works'] },
             { id: 'allowed', kind: 'decision', name: 'Access?', test: 'a grant covers this package, key and kind of input',
               branches: { 'access granted': 'server.queue.room', otherwise: 'server.gate.finish (error)' } },
             { id: 'limits', kind: 'decision', name: 'Valid and in limits?', test: 'every field is known and within its limit',
-              rules: ['The limits are in docs/API.md', 'The pipe must close within 10 s', 'Only pipes are accepted', 'All waiting requests together hold at most 200 MB', 'Media size is checked before it is decoded'],
+              rules: ['The limits are in docs/API.md', 'The pipe must close within 10 s', 'Only pipes are accepted', 'All waiting requests together hold at most 64 MB', 'Media size is checked before it is decoded'],
               branches: { 'valid chat request': 'server.queue.waiting', 'valid request with pictures': 'server.pictures.picture', 'valid embedding request': 'server.embed.lane', otherwise: 'server.gate.finish (error)' } },
             { id: 'stream', kind: 'step', name: 'Send events', in: 'reply', out: 'event', does: 'Numbers each piece of the answer and sends it.', rules: ['At most 64 events wait for an ack. After that, text is joined until the client reads again', 'The final event always has a place'] },
             { id: 'finish', kind: 'step', name: 'End request', in: ['reply', 'failure'], out: 'event',
@@ -98,14 +98,14 @@ window.ARCH_MODEL = {
             { id: 'client_died', kind: 'event', name: 'Client died', trigger: 'Android reports that the client app ended' }
           ] },
         { id: 'queue', kind: 'group', layer: 'core', name: 'Queue', headline: 'One answer at a time, fair turns',
-          does: 'Decides which request runs next and stops requests.',
+          does: 'Decides which request runs next and stops requests.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/queue',
           children: [
-            { id: 'room', kind: 'decision', name: 'Room?', test: 'the app has a free place and is below 30 starts in a minute, the total is below 8, and the app is not paused after crashes',
+            { id: 'room', kind: 'decision', name: 'Room?', test: 'the app has a free place and is below 60 starts in a minute, the total is below 8, and the app is not paused after crashes',
               does: 'Reserves the place before the first byte is read, so a refused request costs no memory.', rules: ['One running and two waiting for each app, embeddings included'],
               branches: { 'room left': 'server.gate.limits', otherwise: 'server.gate.finish (error)' } },
             { id: 'waiting', kind: 'queue', name: 'Waiting requests', capacity: 8, when_full: 'refuse with BUSY', does: 'Holds accepted requests in memory.' },
             { id: 'pick', kind: 'step', name: 'Pick next', in: 'accepted_request', out: 'accepted_request',
-              does: 'Takes interactive requests first, and lets the apps take turns.', rules: ['A background request that waited 60 s is next'] },
+              does: 'Takes interactive requests first, and lets the apps take turns.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/queue/Turns.kt', rules: ['A background request that waited 60 s is next'] },
             { id: 'recheck', kind: 'decision', name: 'Still wanted?', test: 'the access is still granted, and the request has not ended',
               branches: { 'still wanted': 'server.queue.mark', otherwise: 'server.gate.finish (error)' } },
             { id: 'mark', kind: 'step', name: 'Mark the start', in: 'accepted_request', out: 'crash_mark', does: 'Writes which app is running, without content, so that a crash can be counted after a restart.' },
@@ -113,7 +113,7 @@ window.ARCH_MODEL = {
             { id: 'stop', kind: 'step', name: 'Stop request', in: 'none', out: 'failure', does: 'Removes a waiting request, or stops the running work in either lane.', rules: ['The client gets its ending within 2 s', 'A load or a rebuild cannot be stopped inside LiteRT-LM until a test shows it. The next request waits until that call returns'] }
           ] },
         { id: 'lifecycle', kind: 'group', layer: 'platform', name: 'Model lifecycle', headline: 'When the model is in memory',
-          does: 'The only part that decides to load or unload the model.',
+          does: 'The only part that decides to load or unload the model.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/lifecycle',
           children: [
             { id: 'cool', kind: 'decision', name: 'Cool enough?', test: 'the phone is below its heat limit',
               branches: { 'cool enough': 'server.lifecycle.loaded', otherwise: 'server.gate.finish (error)' } },
@@ -132,7 +132,7 @@ window.ARCH_MODEL = {
             { id: 'keep', kind: 'step', name: 'Keep model', in: 'none', out: 'none', does: 'Leaves the model in memory.', stops: 'The next idle check decides again' }
           ] },
         { id: 'conversation', kind: 'group', layer: 'core', name: 'Conversation', headline: 'From a request to model turns',
-          does: 'Turns a request into turns for the model, and finds out if the engine already read them.',
+          does: 'Turns a request into turns for the model, and finds out if the engine already read them.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/conversation/LiveChat.kt',
           children: [
             { id: 'clean', kind: 'step', name: 'Make turns', in: 'accepted_request', out: 'chat_turns',
               does: 'Builds the turns, and breaks up the control marks of the model in every client text.', rules: ['Nothing is written to disk'] },
@@ -140,7 +140,7 @@ window.ARCH_MODEL = {
               branches: { 'same chat': 'server.engine.size', otherwise: 'server.engine.rebuild' } }
           ] },
         { id: 'engine', kind: 'group', layer: 'platform', name: 'Engine', headline: 'LiteRT-LM on the GPU, CPU as fallback',
-          does: 'Runs the model. It knows no app and no access.',
+          does: 'Runs the model. It knows no app and no access.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/engine',
           children: [
             { id: 'start', kind: 'group', name: 'Start and stop', does: 'Brings the model into memory and removes it.', children: [
                 { id: 'ready', kind: 'decision', name: 'Model file good?', test: 'a model is installed, and its file has not changed since its checksum',
@@ -166,7 +166,7 @@ window.ARCH_MODEL = {
               branches: { 'reply usable': 'server.gate.finish', otherwise: 'server.gate.finish (error)' } }
           ] },
         { id: 'control', kind: 'group', layer: 'platform', name: 'Owner control', headline: 'Only for the screen',
-          does: 'Carries out what the person does on the screen. Models and settings live here.',
+          does: 'Carries out what the person does on the screen. Models and settings live here.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control',
           children: [
             { id: 'own', kind: 'decision', name: 'Own screen?', test: 'the caller has the user id of Nimbus AI',
               branches: { 'own user id': 'server.control.route', otherwise: 'server.control.refuse (error)' } },
@@ -185,14 +185,14 @@ window.ARCH_MODEL = {
           children: [
             { id: 'lane', kind: 'queue', name: 'Embedding lane', capacity: 8, when_full: 'refuse with BUSY', does: 'Holds embedding requests. The apps take turns, one request at a time.',
               choice: 'A lane of its own', why: 'It runs on the CPU in about 56 ms, so a search must not wait for a long answer on the GPU.', rejected: ['The answer queue: a search could wait 30 s'] },
-            { id: 'vectors', kind: 'step', name: 'Make vectors', in: 'accepted_request', out: 'reply', does: 'Returns one vector for each text, in order.' }
+            { id: 'vectors', kind: 'step', name: 'Make vectors', in: 'accepted_request', out: 'reply', does: 'Returns one vector for each text, in order.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/embed/EmbeddingHost.kt' }
           ] },
         { id: 'pictures', kind: 'group', layer: 'platform', name: 'Picture decoder', headline: 'A locked process of its own',
           does: 'Opens pictures from other apps in a process that has no permissions, no files and no network.',
           choice: 'An isolated process', why: 'A picture that attacks the decoder then reaches no prompts, grants or models.', rejected: ['Decode in the server: a fault would reach the data of every app'],
           children: [
-            { id: 'picture', kind: 'step', name: 'Decode picture', in: 'accepted_request', out: 'raw_picture', does: 'Checks the size, decodes the picture and makes it smaller.', rules: ['At most 10 s for each request'] },
-            { id: 'usable', kind: 'decision', name: 'Usable?', test: 'the decoder returned pixels of the promised size',
+            { id: 'picture', kind: 'step', name: 'Decode picture', in: 'accepted_request', out: 'raw_picture', does: 'Checks the size, decodes the picture and makes it smaller.', rules: ['At most 10 s for each picture'], code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/pictures/PictureService.kt' },
+            { id: 'usable', kind: 'decision', name: 'Usable?', test: 'the decoder returned pixels of the promised size', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/pictures/PictureReader.kt',
               branches: { 'picture usable': 'server.queue.waiting', otherwise: 'server.gate.finish (error)' } }
           ] }
       ] },

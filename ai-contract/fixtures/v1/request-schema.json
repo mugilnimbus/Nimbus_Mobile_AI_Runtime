@@ -1,0 +1,45 @@
+{
+  "input": [
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "List two fruits"
+        }
+      ]
+    }
+  ],
+  "tool_choice": "none",
+  "response_schema": {
+    "type": "object",
+    "properties": {
+      "fruits": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 3
+      },
+      "note": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "fruits"
+    ],
+    "additionalProperties": false
+  },
+  "max_output_tokens": 1024,
+  "temperature": 0.7,
+  "top_p": 0.95,
+  "top_k": 40,
+  "reasoning_tokens": 0,
+  "priority": "interactive",
+  "timeout_ms": 240000
+}

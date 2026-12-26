@@ -2,7 +2,57 @@
 
 Each version lists what was added, changed, fixed and removed.
 
-## Unreleased
+## 2.0.0-beta.1
+
+**Breaking:** version 2.0 has one contract, over Binder, with an SDK. Apps that use HTTP or Binder protocol 3 must change first. See [docs/API.md](docs/API.md).
+
+### Added
+
+- A new Binder contract, `com.nimbus.ai.api`, and an SDK for client apps. Each request has the whole conversation and gets one ending.
+- Exact token counts from the engine at the end of each answer.
+- The model runs in its own process. If the engine crashes, the screen stays open and connects again.
+- The Allow screen: an app asks once, and you see its name, its permissions and its reason. Apps lists every allowed app, and **Remove** also stops its requests.
+- An app that you allowed in 1.x stays allowed. Images replace vision, and the permission for stored conversations is gone.
+- An app whose requests stop the engine twice in 10 minutes waits 10 minutes. The other apps go on.
+- An app can start at most 60 requests in a minute.
+- Fair turns: a waiting app goes before the next request of the app that was just answered. Requests with a person waiting go before background requests, and a background request that waited 60 seconds is next.
+- Pictures and audio through the SDK. A process without permissions, files or network opens each picture, so a harmful one reaches no other data.
+- Fast follow-ups: with a conversation key, the first word of the next answer comes in about 0.3 s, also in a long chat.
+- Reasoning before the answer, with a limit that the client sets.
+- A reply schema can use `minItems`, `maxItems` and lists of types. An unknown keyword is refused by name, and each complete answer is checked against the schema.
+- Embeddings through the SDK, in a lane of their own on the CPU, so a search does not wait for an answer.
+- Apps shows the running request and the last 50 requests, without their content.
+- A model file that changed after its download is not used. Models says so.
+- Nimbus AI checks the free memory for the context size that you chose, also for an imported model.
+- Nimbus AI's server ends when no app, no screen, no model and no download needs it.
+- A finished download is checked and installed when you leave Nimbus AI. If the phone closed Nimbus AI and does not start it again, the next start installs it.
+- Chat takes up to 4 pictures, can think before it answers, and shows how much of the context is used. Its next answer starts fast.
+- For developers: an SDK archive in each release, `FakeNimbusClient` for tests without a phone, an integration guide, and a quality test with fixed limits.
+
+### Changed
+
+- The APK is 15 MB instead of 41 MB. It holds only the code that is used, and only the 64-bit ARM libraries.
+- Import accepts a file only if it has the signature of a LiteRT-LM model. Before, another file stopped the engine when it loaded.
+- Chat shows formulas as plain text, keeps the numbers of a list and the lines of an address, and lets you copy your own message. **New chat** is in Chat instead of Settings.
+- Home shows a speed only for an answer of 30 tokens or more, because the speed of a few words says nothing.
+- Back goes to Home before it leaves the app.
+- Chat says when it waits for the answer of another app. Before, it always said that the model loads.
+
+### Fixed
+
+- After you opened Nimbus AI and left it, some phones froze it as a whole. A request that had to start the server then failed with `CANNOT_START`. The SDK now wakes it.
+- A stop right before the engine started had no effect, so the unwanted answer ran to its end and the next request waited.
+- Removing a model now also removes the engine's prepared data for it: 136 MB for Gemma 4 E4B on the GPU, and 2.4 GB on the CPU.
+- An import that ended with the app left up to 4 GB behind. The next start removes it.
+- A restart of the phone during a load no longer turns the GPU off.
+
+### Removed
+
+- Android 8.1 to 14. Nimbus AI needs Android 15 or later. The SDK still works in client apps from Android 8.1, and reports `NOT_INSTALLED` there.
+- The local HTTP endpoint, its tokens and Binder protocol 3.
+- The benchmark app and scripts for 1.x, and the documents about 1.x. They are in the tag `v1.3.0-beta.1`.
+
+## 1.3.0-beta.1
 
 Client apps need no change: the Binder protocol 3 and the local endpoint keep working.
 

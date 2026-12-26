@@ -1,6 +1,6 @@
 # Requirements
 
-Nimbus AI · 2.0 baseline · **Status: approved, not implemented**
+Nimbus AI · 2.0 baseline · **Status: approved. Implemented in 2.0.0-beta.1**
 
 Nimbus AI is a private LLM server for Android. It runs one model on the phone's GPU and answers apps that the person allows. Apps connect through Binder, Android's built-in channel between apps. The client contract is in [API.md](API.md).
 
@@ -63,7 +63,7 @@ Nimbus AI is a private LLM server for Android. It runs one model on the phone's 
 | AC-006.1 | US-006 | An app has no access | It sends a request | It fails with `ACCESS_REQUIRED`, and no model loads |
 | AC-006.2 | US-006 | An app has a request that is being sent, waits, or runs, in either lane | The person removes its access | The request ends within 2 s with `ACCESS_REQUIRED`, and its cache is deleted |
 | AC-006.3 | US-006 | An app was allowed | It is reinstalled with a different key | It has no access. An update with a key rotation that Android accepts keeps the access |
-| AC-006.4 | US-006 | Another window covers the Allow button, or a part of the Allow screen on Android 10 and later, or the screen opened less than 1 s ago | The person taps Allow | Nothing is allowed |
+| AC-006.4 | US-006 | Another window covers the Allow button, or a part of the Allow screen, or the screen opened less than 1 s ago | The person taps Allow | Nothing is allowed |
 | AC-006.5 | US-006 | Any request for access | The Allow screen opens | It shows the app name, the package name from Android, each permission, and the app's reason marked as not checked |
 | AC-006.6 | US-006 | An app shares its Android user ID with another package | It asks for access | It is refused with `UNSUPPORTED_CLIENT`, because Android cannot tell the two apart |
 | AC-006.7 | US-006 | An app has `CHAT` and asks for `IMAGES` | The person refuses | The app keeps `CHAT` |
@@ -122,7 +122,7 @@ Method: battery off the charger, screen on at a fixed brightness, no other app i
 | NFR-013 | Privacy | Prompts, answers and attachments in logs, on disk after the request, or in backups. Method: send marked text and pictures, kill the server during a request, then search the logs and the app's folders | None |
 | NFR-014 | Privacy | One app can read, cancel or detect the content of another app's request | Never. No cache is shared between apps, and `conversation_key` counts only inside one app |
 | NFR-015 | Compatibility | A client built for API version 1 works with every 2.x server, and a newer SDK works with an older 2.x server | Contract tests pass in both directions |
-| NFR-016 | Platform | Android version | 8.1 or later, arm64. Release tests cover 8.1 or the oldest device available, and the newest |
+| NFR-016 | Platform | Android version | 15 or later, arm64. Release tests cover the newest version |
 | NFR-017 | Size | Release APK | ≤ 45 MB |
 | NFR-018 | Data protection | Backup | None. Models can be downloaded again, and chats belong to the clients |
 
@@ -158,7 +158,7 @@ Risk tier: 3, because Nimbus AI handles private data of other apps. Distribution
 | AI-08 | Nimbus AI changes no client data |
 | AI-09 | Traces hold no content |
 | AI-10 | A golden dataset for recall, tool calls, schema replies and images |
-| AI-11 | A release is blocked if a golden dataset score falls below its threshold. The design baseline sets each threshold from the measured 1.3 score |
+| AI-11 | A release is blocked if a golden dataset score falls below its threshold: recall 11 of 12, tool calls 9 of 10, schema replies 8 of 8 valid and 7 of 8 with the right values, pictures 5 of 6 |
 
 ## Exceptions
 

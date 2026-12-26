@@ -1,5 +1,6 @@
 package com.nimbus.ai.runtime
 
+import com.nimbus.ai.runtime.server.control.RuntimeModelStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -77,23 +78,9 @@ class RuntimeModelContractTest {
     }
 
     @Test
-    fun `safe token estimate never calls native session metrics`() {
-        assertEquals(0, estimatedTokenCount(0))
-        assertEquals(1, estimatedTokenCount(1))
-        assertEquals(2, estimatedTokenCount(8))
-    }
-
-    @Test
     fun `recent model writes receive a bounded finalization retry`() {
         assertTrue(shouldRetryModelVerification(nowMillis = 200_000L, lastModifiedMillis = 150_000L, graceMillis = 120_000L))
         assertFalse(shouldRetryModelVerification(nowMillis = 300_000L, lastModifiedMillis = 150_000L, graceMillis = 120_000L))
         assertFalse(shouldRetryModelVerification(nowMillis = 100_000L, lastModifiedMillis = 150_000L, graceMillis = 120_000L))
-    }
-
-    @Test
-    fun `a gpu crash on this phone keeps auto on cpu`() {
-        val auto = listOf(RuntimeBackend.GPU, RuntimeBackend.CPU)
-        assertEquals(auto, gpuAllowedOrder(auto, gpuCrashed = false))
-        assertEquals(listOf(RuntimeBackend.CPU), gpuAllowedOrder(auto, gpuCrashed = true))
     }
 }

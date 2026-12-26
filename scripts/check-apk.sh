@@ -10,6 +10,8 @@ fail() { echo "FAIL  $1"; failed=1; }
 
 grep -q "^lib/arm64-v8a/liblitertlm_jni\.so$" <<<"$files" || fail "liblitertlm_jni.so is missing: no model would run"
 unused=$(grep -i -E '/lib[^/]*(qnn|geniex|hexagon|htp|npu|cdsprpc|PlatformValidator|hta_)[^/]*\.so$' <<<"$files" || true)
+other=$(grep -E '^lib/' <<<"$files" | grep -v '^lib/arm64-v8a/' || true)
+[ -z "$other" ] || fail "libraries for other processors are back"
 [ -z "$unused" ] || fail "NPU libraries are back: $(tr '\n' ' ' <<<"$unused")"
 
 mb=$(( $(stat -c %s "$apk") / 1000000 ))

@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
-import android.os.Build
 import android.os.PowerManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,21 +23,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
+import com.nimbus.ai.runtime.control.AppGrant
+import com.nimbus.ai.runtime.server.gate.EventStream
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,86 +47,65 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nimbus.ai.runtime.control.RecentRequest
+import com.nimbus.ai.runtime.control.ServerSettings
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
 
-/** Home answers one question: is the runtime ready, and what does it cost this phone? */
+/** Home answers one question: is Nimbus AI ready, and what does it cost this phone? */
 @Composable
-internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: () -> Unit, onModels: () -> Unit, onApps: () -> Unit, onLoad: (String) -> Unit, onUnload: () -> Unit) {
+internal fun HomeScreen(state: RuntimeUiState, onChat: () -> Unit, onModels: () -> Unit, onLoad: (String) -> Unit, onUnload: () -> Unit, onRetryGpu: () -> Unit) {
     val context = LocalContext.current
-    val engine = remember { RuntimeCoordinator.get(context).engine }
-    val scope = rememberCoroutineScope()
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(3_000); tick++ } }
-    val device = remember(tick, metrics) { deviceReading(context) }
-    val openChats = remember(tick, metrics) { engine.openChats() }
-    val openSessions = openChats.size
-    val gpuGuard = remember(tick) { GpuCrashGuard(context) }
+    val device = remember(tick, state.server.engine) { deviceReading(context) }
+    val engine = state.server.engine
+    val last = state.server.recent.firstOrNull { it.outputTokens != null }
+    // The speed of a few words says nothing: the time to the first one counts most.
+    val written = state.server.recent.firstOrNull { (it.outputTokens ?: 0) >= 30 }?.writtenPerSecond
+    val read = state.server.recent.firstOrNull { (it.inputTokens ?: 0) >= 200 && it.readPerSecond > 0 }?.readPerSecond
     var showDetails by rememberSaveable { mutableStateOf(false) }
-    var showLog by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = RuntimeNavigationContentPadding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "status") {
             RuntimeHeroCard {
-                Text(statusHeadline(state, metrics, device), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                Text(statusDetail(state, metrics, device), color = Aurora.colors.muted)
+                Text(statusHeadline(state, device), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Text(statusDetail(state, device), color = Aurora.colors.muted)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlanceNumber(
-                        "Speed",
-                        if (metrics.decodeTokensPerSecond > 0) "%.0f tok/s".format(metrics.decodeTokensPerSecond) else "—",
-                        "How fast the last answer was written, in tokens per second",
-                        Modifier.weight(1f)
-                    )
-                    GlanceNumber("Apps", openSessions.toString(), "Conversations that apps have open now", Modifier.weight(1f))
-                    GlanceNumber("Phone", device.temperatureText, "Battery temperature; the runtime slows down or pauses when the phone is hot", Modifier.weight(1f))
+                    GlanceNumber("Speed", speed(written), "How fast the last answer of 30 tokens or more was written, in tokens per second", Modifier.weight(1f))
+                    GlanceNumber("Waiting", state.server.waiting.size.toString(), "Requests from apps that wait for their turn", Modifier.weight(1f))
+                    GlanceNumber("Phone", device.temperatureText, "Battery temperature; Nimbus AI pauses when the phone is too hot", Modifier.weight(1f))
                 }
-                openChats.forEach { chat -> ChatLine(chat) }
                 val serving = state.serving
                 when {
+                    !state.connected -> Unit
                     serving == null -> GradientButton("Choose a model", onClick = onModels, modifier = Modifier.fillMaxWidth())
                     else -> {
                         GradientButton("Open chat", onClick = onChat, modifier = Modifier.fillMaxWidth())
-                        val busy = state.loading || metrics.phase == RuntimePhase.GENERATING || metrics.phase == RuntimePhase.LOADING
-                        if (state.loadedId == serving.id) {
-                            OutlinedButton(onClick = onUnload, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Unload ${serving.name}") }
+                        if (state.loadedId != null) {
+                            OutlinedButton(onClick = onUnload, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Unload the model") }
                         } else {
-                            OutlinedButton(onClick = { onLoad(serving.id) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Load ${serving.name} now") }
+                            OutlinedButton(onClick = { onLoad(serving.id) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Load ${serving.name} now") }
                         }
                     }
                 }
             }
         }
-        if (gpuGuard.knownUnsafe()) item(key = "gpu-guard") {
+        if (state.server.gpuBlocked) item(key = "gpu-guard") {
             RuntimeCard {
                 Text("GPU turned off after a crash", fontWeight = FontWeight.Bold, color = RuntimeRed)
-                Text("The GPU stopped the runtime once on this phone, so Auto now uses the slower CPU. After a system update you can try the GPU again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = { gpuGuard.reset(); tick++ }, modifier = Modifier.fillMaxWidth()) { Text("Try the GPU again") }
+                Text("The GPU stopped Nimbus AI once on this phone, so Auto now uses the slower CPU. After a system update you can try the GPU again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = onRetryGpu, modifier = Modifier.fillMaxWidth()) { Text("Try the GPU again") }
             }
         }
-        metrics.lastError?.let { error ->
-            item(key = "error") {
+        state.server.problem?.let { problem ->
+            item(key = "problem") {
                 RuntimeCard {
                     Text("Last problem", fontWeight = FontWeight.Bold, color = RuntimeRed)
-                    Text(error)
-                }
-            }
-        }
-        item(key = "endpoint") {
-            RuntimeCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Local endpoint", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (EndpointService.running) "127.0.0.1:${LocalEndpointServer.DEFAULT_PORT}" else "Only built-in apps can connect",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Aurora.colors.muted
-                        )
-                    }
-                    if (EndpointService.running) StatusMark("On", RuntimeGreen) else StatusMark("Off", Aurora.colors.muted)
-                    TextButton(onClick = onApps) { Text("Manage") }
+                    Text(problem.message)
                 }
             }
         }
@@ -135,139 +113,138 @@ internal fun HomeScreen(state: RuntimeUiState, metrics: RuntimeMetrics, onChat: 
             RuntimeCard {
                 ExpandHeader("Performance and device", showDetails) { showDetails = !showDetails }
                 if (showDetails) {
-                    MetricLine("Engine", if (metrics.backend == "Not loaded") "Not loaded" else "${metrics.backend} · loaded in ${metrics.loadMilliseconds} ms")
-                    MetricLine("Last prompt", "${metrics.promptTokens} tokens")
-                    MetricLine("Last answer", "${metrics.outputTokens} tokens in ${metrics.generationMilliseconds} ms")
-                    MetricLine("Reading speed", if (metrics.prefillTokensPerSecond > 0) "%.0f tok/s".format(metrics.prefillTokensPerSecond) else "—")
-                    MetricLine("Writing speed", if (metrics.decodeTokensPerSecond > 0) "%.0f tok/s".format(metrics.decodeTokensPerSecond) else "—")
-                    MetricLine("Answers / failures", "${metrics.completedRequests} / ${metrics.failedRequests}")
+                    MetricLine("Engine", if (state.loadedId == null) "Not loaded" else "${engine.backend} · loaded in ${engine.loadMs} ms")
+                    MetricLine("Last request", last?.inputTokens?.let { "$it tokens" } ?: "—")
+                    MetricLine("Last answer", last?.outputTokens?.let { "$it tokens" } ?: "—")
+                    MetricLine("Reading speed", speed(read))
+                    MetricLine("Writing speed", speed(written))
+                    engine.lastUnload?.let { MetricLine("Last unload", it) }
                     MetricLine("Free memory", readableSize(device.freeMemoryBytes) + if (device.lowMemory) " (low)" else "")
-                    MetricLine("Model storage free", readableSize(state.freeBytes))
+                    MetricLine("Storage free", readableSize(state.freeBytes))
                     MetricLine("Thermal state", device.thermalText)
-                    OutlinedButton(
-                        onClick = { scope.launch { engine.releaseEngineIfIdle("Unloaded from Home"); tick++ } },
-                        enabled = metrics.backend != "Not loaded",
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Unload the model now") }
-                    Text("Unloading frees memory. Open conversations keep their history and reload on the next message.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
-        }
-        item(key = "log") {
-            RuntimeCard {
-                ExpandHeader("Activity log", showLog) { showLog = !showLog }
-                if (showLog) metrics.log.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (showLog) Text("Prompts and answers are never logged.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item(key = "home-bottom") { Spacer(Modifier.height(24.dp)) }
     }
 }
 
-/** Apps answers: which apps use the runtime, and can I stop one? */
+private fun speed(tokensPerSecond: Double?) = if (tokensPerSecond != null && tokensPerSecond > 0) "%.0f tok/s".format(tokensPerSecond) else "—"
+
+/** Apps answers: which apps use the model, and what did they ask for? */
 @Composable
-internal fun AppsScreen() {
+internal fun AppsScreen(state: RuntimeUiState, onRemove: (String) -> Unit) {
     val context = LocalContext.current
-    val engine = remember { RuntimeCoordinator.get(context).engine }
-    val store = remember { EndpointTokenStore(context) }
     var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { delay(3_000); tick++ } }
-    val grants = remember(tick) { store.grants() }
-    val sessions = remember(tick) { engine.sessionsByClient() }
-    val openChats = remember(tick) { engine.openChats() }
-    var endpointOn by remember(tick) { mutableStateOf(EndpointService.enabled(context) && EndpointService.running) }
     val notificationsAllowed = remember(tick) {
-        Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     }
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    val open = listOfNotNull(state.server.running?.let { it to "Answering" }) + state.server.waiting.map { it to "Waiting" }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = RuntimeNavigationContentPadding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item(key = "endpoint") {
+        item(key = "access") {
             RuntimeHeroCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Local endpoint", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        StatusMark(if (endpointOn) "On · apps you allow can connect" else "Off", if (endpointOn) RuntimeGreen else Aurora.colors.muted)
-                    }
-                    Switch(
-                        checked = endpointOn,
-                        onCheckedChange = { on ->
-                            if (on) EndpointService.start(context) else EndpointService.stop(context)
-                            endpointOn = on
-                        },
-                        modifier = Modifier.semantics { contentDescription = "Local endpoint" }
-                    )
-                }
-                Text(
-                    "OpenAI-compatible API at http://127.0.0.1:${LocalEndpointServer.DEFAULT_PORT}/v1 and on the local socket \"${LocalEndpointServer.LOCAL_SOCKET_NAME}\". " +
-                        "It never listens on Wi-Fi, and refuses web pages.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Aurora.colors.muted
-                )
-                EndpointService.lastStartError?.takeIf { !endpointOn }?.let { Text(it, color = RuntimeRed, style = MaterialTheme.typography.bodySmall) }
+                Text("Who can connect", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text("Only the apps that you allow. An app asks you when it needs the model.", color = Aurora.colors.muted)
                 if (!notificationsAllowed) {
                     OutlinedButton(onClick = { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Show a notification while it runs")
+                        Text("Show a notification while a model is in memory")
                     }
                 }
             }
         }
-        item(key = "allowed-heading") { SectionLabel("Allowed apps", "Each app asked first, and you chose what it may do") }
-        if (grants.isEmpty()) item(key = "no-grants") {
+        item(key = "allowed-heading") { SectionLabel("Allowed apps", "An app that you remove must ask again") }
+        item(key = "allowed") {
             RuntimeCard {
-                Text("No app has asked yet", fontWeight = FontWeight.Bold)
-                Text("When an app asks to use the model, you see an Allow screen. Allowed apps appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.server.apps.isEmpty()) Text("No app is allowed yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                state.server.apps.forEach { AllowedApp(appName(context, it.packageName), it, onRemove) }
             }
         }
-        items(grants, key = { it.packageName }) { grant ->
+        item(key = "now-heading") { SectionLabel("Now", "Nimbus AI answers one request at a time") }
+        item(key = "now") {
             RuntimeCard {
-                Text(grant.appLabel.ifBlank { grant.packageName }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(grant.packageName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(grant.scopes.joinToString(" · ") { it.label }, style = MaterialTheme.typography.bodyMedium)
-                val hours = ((grant.expiresAtMillis - System.currentTimeMillis()) / 3_600_000).coerceAtLeast(0)
-                Text(
-                    "${grant.requestsPerMinute} requests per minute · key renews in $hours h · ${sessions[grant.appLabel] ?: 0} open",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedButton(onClick = { store.revoke(grant.packageName); tick++ }, modifier = Modifier.fillMaxWidth()) { Text("Remove access") }
+                if (open.isEmpty()) Text("No requests", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                open.forEach { (request, what) -> MetricLine(appName(context, request.app), what) }
             }
         }
-        item(key = "connected-heading") { SectionLabel("Connected now", "Open conversations by app, through the endpoint or the built-in connection") }
-        item(key = "connected") {
+        item(key = "recent-heading") { SectionLabel("Recent requests", "The last 50. Questions and answers are never kept.") }
+        item(key = "recent") {
             RuntimeCard {
-                if (sessions.isEmpty()) Text("No open conversations", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                openChats.forEach { chat -> ChatLine(chat) }
-                Text(
-                    "Nimbus apps signed with the same key, such as Finance, use the built-in connection and need no token.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (state.server.recent.isEmpty()) Text("No requests yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                state.server.recent.forEach { RecentLine(appName(context, it.app), it) }
             }
         }
         item(key = "apps-bottom") { Spacer(Modifier.height(24.dp)) }
     }
 }
 
+@Composable
+private fun AllowedApp(name: String, app: AppGrant, onRemove: (String) -> Unit) {
+    var confirm by rememberSaveable(app.packageName) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(name, fontWeight = FontWeight.SemiBold)
+            Text(app.packageName, style = MaterialTheme.typography.bodySmall, color = Aurora.colors.muted)
+            Text(app.permissions.joinToString(" · ") { it.lowercase().replaceFirstChar(Char::uppercase) }, style = MaterialTheme.typography.bodySmall, color = Aurora.colors.muted)
+        }
+        TextButton(onClick = { confirm = true }, modifier = Modifier.semantics { contentDescription = "Remove $name" }) { Text("Remove") }
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Remove the access of $name?") },
+        text = { Text("Its requests stop now. It must ask you again before it can use the model.") },
+        confirmButton = { TextButton(onClick = { confirm = false; onRemove(app.packageName) }) { Text("Remove access", color = RuntimeRed) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep") } }
+    )
+}
+
+@Composable
+private fun RecentLine(app: String, request: RecentRequest) {
+    Column(Modifier.fillMaxWidth()) {
+        MetricLine(app, endingText(request.ending))
+        val tokens = if (request.inputTokens != null && request.outputTokens != null) " · ${request.inputTokens} tokens in, ${request.outputTokens} out" else ""
+        Text(
+            "${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(request.endedAt))} · ${"%.1f".format(request.durationMs / 1_000.0)} s$tokens",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** A finish reason or an error code, in words. */
+internal fun endingText(ending: String): String = when (ending) {
+    "stop" -> "Complete"
+    EventStream.EMBEDDED -> "Vectors complete"
+    "length" -> "Cut off"
+    "tool_calls" -> "Asked for a tool"
+    "cancelled" -> "Stopped"
+    "app_left" -> "App closed"
+    else -> ending.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase)
+}
+
+private fun appName(context: android.content.Context, packageName: String): String = runCatching {
+    context.packageManager.run { getApplicationLabel(getApplicationInfo(packageName, 0)).toString() }
+}.getOrDefault(packageName)
+
 /** A preset sets several values at once; the detailed values stay under Advanced. */
 internal enum class RuntimePreset(val title: String, val description: String) {
-    BATTERY("Battery saver", "Shorter answers, unloads after 2 idle minutes"),
+    BATTERY("Battery saver", "Unloads after 2 idle minutes"),
     BALANCED("Balanced", "Recommended. Unloads after 5 idle minutes"),
-    FAST("Fast", "Keeps the model loaded for instant answers");
+    FAST("Fast", "Keeps the model loaded, so answers start sooner");
 
-    fun apply(settings: RuntimeSettings): RuntimeSettings = when (this) {
-        BATTERY -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 512, keepWarm = false, idleUnloadMinutes = 2, contextTokens = RuntimeSettings().contextTokens)
-        BALANCED -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 1_024, keepWarm = true, idleUnloadMinutes = 5, contextTokens = RuntimeSettings().contextTokens)
-        FAST -> settings.copy(backend = RuntimeBackend.AUTO, enableMtp = true, maxOutputTokens = 1_024, keepWarm = true, idleUnloadMinutes = 0, contextTokens = RuntimeSettings().contextTokens)
-    }
+    fun apply(settings: ServerSettings): ServerSettings = ServerSettings(
+        idleMinutes = when (this) { BATTERY -> 2; BALANCED -> 5; FAST -> 0 },
+        tryItInstructions = settings.tryItInstructions
+    )
 
     companion object {
-        fun matching(settings: RuntimeSettings): RuntimePreset? = entries.firstOrNull { it.apply(settings) == settings }
+        fun matching(settings: ServerSettings): RuntimePreset? = entries.firstOrNull { it.apply(settings) == settings }
     }
 }
 
 @Composable
-internal fun PresetPicker(settings: RuntimeSettings, update: (RuntimeSettings) -> Unit) {
+internal fun PresetPicker(settings: ServerSettings, update: (ServerSettings) -> Unit) {
     val current = RuntimePreset.matching(settings)
     RuntimeCard {
         Text("How should the runtime behave?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -307,18 +284,6 @@ private fun GlanceNumber(label: String, value: String, meaning: String, modifier
     }
 }
 
-/** "Gemma 4 E4B · GPU", or the model alone before its first answer on that model. */
-internal fun OpenChat.label() = listOfNotNull(modelName, engine).joinToString(" · ")
-
-/** One open app chat: the app's name on one line, then its model and engine, which may wrap. */
-@Composable
-private fun ChatLine(chat: OpenChat) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(chat.clientName, color = Aurora.colors.muted, maxLines = 1, softWrap = false)
-        Text(chat.label(), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
-    }
-}
-
 @Composable
 private fun MetricLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -347,24 +312,25 @@ private fun deviceReading(context: android.content.Context): DeviceReading {
     val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     val tenths = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
     val memory = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-    val thermal = if (Build.VERSION.SDK_INT < 29) PowerManager.THERMAL_STATUS_NONE
-    else runCatching { context.getSystemService(PowerManager::class.java).currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+    val thermal = runCatching { context.getSystemService(PowerManager::class.java).currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
     return DeviceReading(if (tenths == Int.MIN_VALUE) null else tenths / 10f, thermal, memory.availMem, memory.lowMemory)
 }
 
-private fun statusHeadline(state: RuntimeUiState, metrics: RuntimeMetrics, device: DeviceReading): String = when {
+private fun statusHeadline(state: RuntimeUiState, device: DeviceReading): String = when {
+    !state.connected -> "Starting"
     state.serving == null -> "No model yet"
     device.thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> "Paused: phone too hot"
-    metrics.phase == RuntimePhase.GENERATING -> "Answering"
-    metrics.phase == RuntimePhase.LOADING -> "Loading the model"
-    metrics.phase == RuntimePhase.ERROR -> "Needs attention"
+    state.loading -> "Loading the model"
+    state.answering -> "Answering"
     state.loadedId == null -> "Ready · nothing loaded"
-    else -> "Loaded on ${metrics.backend}"
+    else -> "Loaded on ${state.server.engine.backend}"
 }
 
-private fun statusDetail(state: RuntimeUiState, metrics: RuntimeMetrics, device: DeviceReading): String = when {
+private fun statusDetail(state: RuntimeUiState, device: DeviceReading): String = when {
+    !state.connected -> "Nimbus AI starts its server."
     state.serving == null -> "Download or import a model to start."
-    device.thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> "New requests wait until the phone cools down."
-    state.loadedId == null -> "${state.serving.name}, the default model, loads on the next request"
-    else -> "${state.serving.name} is in memory and answers every request"
+    device.thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> "Requests are refused until the phone cools down."
+    state.loading -> "${state.server.engine.loadingName} is being read into memory"
+    state.loadedId == state.serving.id -> "${state.serving.name} is in memory and answers every request"
+    else -> "${state.serving.name} loads on the next request"
 }
