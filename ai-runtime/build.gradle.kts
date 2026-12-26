@@ -12,9 +12,13 @@ android {
         applicationId = "com.nimbus.ai.runtime"
         minSdk = 27
         targetSdk = 35
-        versionCode = 32
-        versionName = "1.2.0"
+        versionCode = 33
+        versionName = "1.2.1-beta.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["appLabel"] = "Nimbus AI"
+        manifestPlaceholders["inferencePermission"] = "com.nimbus.ai.permission.USE_INFERENCE"
+        buildConfigField("int", "ENDPOINT_PORT", "8765")
+        buildConfigField("String", "ENDPOINT_SOCKET", "\"nimbus-runtime\"")
     }
 
     // Release signing comes from the environment, so the key never enters git. The release workflow
@@ -33,6 +37,15 @@ android {
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
         }
+        // The dev app: `assembleDebug -Pdev`. It installs beside the release app, with its own data, models and port.
+        if (providers.gradleProperty("dev").isPresent) debug {
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            manifestPlaceholders["appLabel"] = "Nimbus AI Dev"
+            manifestPlaceholders["inferencePermission"] = "com.nimbus.ai.permission.USE_INFERENCE.dev"
+            buildConfigField("int", "ENDPOINT_PORT", "8766")
+            buildConfigField("String", "ENDPOINT_SOCKET", "\"nimbus-runtime-dev\"")
+        }
     }
 
     // Lint in this Android Gradle Plugin crashes on this Kotlin version ("KaCallableMemberCall, but interface
@@ -48,6 +61,12 @@ android {
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     // The Hexagon NPU loads its *Skel.so libraries from a real folder, so native libraries stay extracted.
     packaging.jniLibs.useLegacyPackaging = true
+    // GenieX also ships Qualcomm's QNN libraries, about half of the APK. Only its QAIRT plugin uses them, and
+    // Nimbus AI runs GenieX with llama.cpp (.spikes/no-qnn), so both stay out.
+    packaging.jniLibs.excludes += listOf(
+        "**/libQnn*.so", "**/libgeniex_plugin_qairt.so", "**/libPlatformValidatorShared.so",
+        "**/libhta_hexagon*.so", "**/libcalculator.so", "**/libCalculator_skel.so"
+    )
     // The Nimbus NPU engine, made by native/build.sh. Without it the app uses GenieX for the NPU.
     sourceSets["main"].jniLibs.srcDir("native/out")
     // This one is code for the NPU; Android's strip tool cannot read it.

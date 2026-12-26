@@ -454,8 +454,8 @@ class LocalEndpointServer(private val context: Context, private val engine: Runt
     }
 
     companion object {
-        const val DEFAULT_PORT = 8765
-        const val LOCAL_SOCKET_NAME = "nimbus-runtime"
+        const val DEFAULT_PORT = BuildConfig.ENDPOINT_PORT
+        const val LOCAL_SOCKET_NAME = BuildConfig.ENDPOINT_SOCKET
         private const val MAX_HEADER_LINE = 8_192
         private const val WORKERS = 4
         private const val QUEUED_CONNECTIONS = 8

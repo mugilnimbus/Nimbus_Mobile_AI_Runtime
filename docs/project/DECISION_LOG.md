@@ -22,6 +22,20 @@
 | A limit on the file size | Part of the file never goes to the NPU: E4B is 4.6 GB, with 2.9 GB of weights on the NPU |
 | A limit on the NPU memory | The safe value is known only to lie between 1.7 GB (E2B) and 3.7 GB (E4B) |
 
+## Unreleased — No QNN libraries in the app
+
+**Decision:** the APK leaves out Qualcomm's QNN libraries and GenieX's QAIRT plugin, the only part that uses them.
+
+**Reason:** the NPU runs through llama.cpp's own Hexagon libraries. [Without QNN](../../.spikes/no-qnn/README.md) it loads and writes as fast. The APK falls from 142 MB to 66 MB.
+
+**Cost:** a model made for QAIRT cannot run. Nimbus AI offers none.
+
+## Unreleased — A dev app and a beta before each release
+
+**Decision:** a change is tested first in the dev app (`-Pdev`), which installs beside the released app. Then a tag with a beta version, such as `v1.2.1-beta.1`, publishes a GitHub pre-release. The release follows after the beta passes its checks on the phone, installed over the previous release.
+
+**Reason:** the dev app keeps test work away from the released app and its models. Only a signed build can update a release install, and some faults show only in an update.
+
 ## Unreleased — Own NPU engine for the Snapdragon 8 Elite
 
 **Decision:** on the Snapdragon 8 Elite, Gemma 4 E2B text runs on Nimbus AI's own llama.cpp build, with 8K of context. Other Snapdragon phones keep GenieX, with 4K.

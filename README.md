@@ -184,6 +184,9 @@ Requirements: JDK 17 and Android SDK Platform 35. Get the code with `git clone h
 | Publish the contract to the `.packages` folder beside this repository | `./gradlew :ai-contract:publishReleasePublicationToNimbusContractRepository` |
 | Build the debug APK (Linux or macOS) | `./gradlew :ai-runtime:assembleDebug`, then `adb install -r ai-runtime/build/outputs/apk/debug/ai-runtime-debug.apk` |
 | Build the APK (Windows helper) | `scripts\build-apk.ps1 -NoVersionBump` |
+| Dev app, installed beside the released app | `./gradlew :ai-runtime:assembleDebug -Pdev` builds Nimbus AI Dev (`com.nimbus.ai.runtime.dev`, port 8766). It keeps its own models and serves [Venusta Dev](https://github.com/mugilnimbus/Venusta/blob/main/docs/DEVELOPMENT.md#dev-app) |
+| Check a release APK: its engine libraries, size and package name | `scripts/check-apk.sh <file.apk>` |
+| Beta | After the dev app passes its checks, set `versionName` to a beta version, such as `1.2.1-beta.1`, raise `versionCode`, describe the changes under Unreleased in `CHANGELOG.md`, then push the tag `v<version>`. The release workflow publishes a pre-release |
 | Release | Set `versionName` in `ai-runtime/build.gradle.kts`, add its section to `CHANGELOG.md`, then push the tag `v<version>`. The release workflow builds the signed APK and creates the GitHub Release |
 
 Without `-NoVersionBump`, the helper advances the patch version and version code. It writes APKs to the ignored `var/dist/` folder. Set `NIMBUS_CONTRACT_REPOSITORY` to publish the contract to another local folder.

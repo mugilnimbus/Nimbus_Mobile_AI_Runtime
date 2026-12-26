@@ -4,6 +4,10 @@ Each version lists what was added, changed, fixed and removed.
 
 ## Unreleased
 
+### Changed
+
+- The app is less than half as large: the APK is 66 MB instead of 142 MB. Qualcomm's QNN libraries are left out, because no engine in Nimbus AI uses them. The NPU works as before.
+
 ## 1.2.0
 
 Venusta 1.4.0 uses the new wake service. Earlier Venusta versions keep working.

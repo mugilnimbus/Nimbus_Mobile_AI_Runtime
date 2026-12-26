@@ -11,7 +11,7 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
     <permission
-        android:name="com.nimbus.ai.permission.USE_INFERENCE"
+        android:name="${inferencePermission}"
         android:protectionLevel="signature" />
 
     <application
@@ -19,7 +19,7 @@
         android:dataExtractionRules="@xml/runtime_data_extraction_rules"
         android:fullBackupContent="@xml/runtime_backup_rules"
         android:icon="@mipmap/ic_launcher"
-        android:label="Nimbus AI"
+        android:label="${appLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.NimbusRuntime"
@@ -44,7 +44,7 @@
         <service
             android:name=".InferenceService"
             android:exported="true"
-            android:permission="com.nimbus.ai.permission.USE_INFERENCE">
+            android:permission="${inferencePermission}">
             <intent-filter>
                 <action android:name="com.nimbus.ai.action.INFERENCE" />
             </intent-filter>

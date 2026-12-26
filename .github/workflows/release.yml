@@ -1,5 +1,7 @@
 # Publishes a release when a version tag is pushed, for example:
 #   git tag -a v1.1.0 -m "Nimbus AI 1.1.0" && git push origin v1.1.0
+# A tag with a beta version, such as v1.1.0-beta.1, publishes a pre-release: GitHub does not offer it as the
+# latest version, and its notes are the Unreleased section of CHANGELOG.md.
 # It runs the unit tests, builds the APK signed with the release key, and creates the GitHub Release
 # with the APK, its SHA-256 checksum, and that version's section of CHANGELOG.md as the notes.
 #
@@ -87,6 +89,7 @@ jobs:
           apk=ai-runtime/build/outputs/apk/release/ai-runtime-release.apk
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$tools/apksigner" verify --print-certs "$apk"
+          scripts/check-apk.sh "$apk"
           mkdir -p dist
           cp "$apk" "dist/nimbus-ai-${VERSION#v}.apk"
           (cd dist && sha256sum "nimbus-ai-${VERSION#v}.apk" > "nimbus-ai-${VERSION#v}.apk.sha256")
@@ -94,19 +97,23 @@ jobs:
       - name: Take the release notes from CHANGELOG.md
         if: github.ref_type == 'tag'
         run: |
-          awk -v version="${VERSION#v}" '
+          section="${VERSION#v}"
+          case "$VERSION" in *-*) section="Unreleased" ;; esac
+          awk -v version="$section" '
             $0 ~ "^## \\[?" version "\\]?$" { found = 1; next }
             found && /^## / { exit }
             found { print }
           ' CHANGELOG.md > dist/notes.md
-          if [ ! -s dist/notes.md ]; then echo "::error::CHANGELOG.md has no section for ${VERSION#v}."; exit 1; fi
+          if ! grep -q '[^[:space:]]' dist/notes.md; then echo "::error::CHANGELOG.md has no text under $section."; exit 1; fi
 
       - name: Create the GitHub Release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$VERSION" \
+          kind=()
+          case "$VERSION" in *-*) kind=(--prerelease) ;; esac
+          gh release create "$VERSION" "${kind[@]}" \
             --title "Nimbus AI ${VERSION#v}" \
             --notes-file dist/notes.md \
             "dist/nimbus-ai-${VERSION#v}.apk" \
