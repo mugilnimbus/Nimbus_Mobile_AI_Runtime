@@ -4,7 +4,7 @@ A pushed version tag starts `.github/workflows/release.yml`. It tests, builds, s
 
 ## Before the tag
 
-1. Run the unit tests and the model check in [Development](DEVELOPMENT.md#tasks).
+1. Run `uv run --no-project python scripts/check.py`.
 2. Build the shrunk dev app with `./gradlew :ai-runtime:assembleRelease -Pdev`, and install it on the phone.
 3. Run the phone checks in [Runbook](RUNBOOK.md#checks-before-a-release), and the quality test with `--label <version>`.
 4. In `ai-runtime/build.gradle.kts`, set `versionName` and raise `versionCode`. The SDK gets the same version.

@@ -1,0 +1,175 @@
+# The component map: who owns what. scripts/structure.py checks the code against this file.
+# Change this file first, and the code second.
+
+[settings]
+source = [
+  "ai-contract/src/main/java", "ai-runtime/src/main/java",
+  "sdk/src/main/java", "sdk-testing/src/main/java", "sample/src/main/java",
+]
+ignore = ["branding"]
+max_file_lines = 500
+
+# ---- For client apps
+
+[components.contract]
+owns = "The names, codes, limits and versions of the client contract"
+not_owns = "How the server or the SDK carries them out"
+folder = "ai-contract/src/main/java"
+uses = []
+
+[components.sdk]
+owns = "How a client app connects, checks the server, sends a request and gets its events"
+not_owns = "Any rule of the server"
+folder = "sdk/src/main/java"
+uses = ["contract"]
+
+[components.sdk_testing]
+owns = "The test double for the unit tests of client apps"
+not_owns = "Real answers"
+folder = "sdk-testing/src/main/java"
+uses = ["contract", "sdk"]
+
+[components.sample]
+owns = "The example client app, which the phone tests drive"
+not_owns = "Any part of the product"
+folder = "sample/src/main/java"
+uses = ["contract", "sdk"]
+
+# ---- Shared by the screen process and the server process
+
+[components.models]
+owns = "The model catalog, the model files on the phone, their checksums and downloads, and the default model"
+not_owns = "Loading a model into memory"
+folder = [
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/RuntimeTypes.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control/RuntimeModelStore.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control/DownloadReceiver.kt",
+]
+uses = []
+
+[components.protocol]
+owns = "The private commands and the state between the screens and the server"
+not_owns = "Carrying out a command, drawing the state"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/control"
+uses = ["contract", "models"]
+
+# ---- The server
+
+[components.requests]
+owns = "What one request, one answer and one failure are inside the server, and the JSON text of the model"
+not_owns = "Reading or answering a request"
+folder = [
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/ServerRequest.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/Json.kt",
+]
+uses = ["contract"]
+
+[components.settings]
+owns = "The saved settings, their defaults and their allowed values"
+not_owns = "What a setting does"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control/SettingsStore.kt"
+uses = ["models", "protocol"]
+
+[components.wire]
+owns = "Reading a client request within the input limits, and writing its events with exactly one ending"
+not_owns = "Who may send a request, and when it runs"
+folder = [
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/EventStream.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/PipeReader.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/ReplySchema.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/RequestParser.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/RequestReader.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/WavSound.kt",
+]
+uses = ["contract", "requests"]
+
+[components.queue]
+owns = "Order, fairness, time limits, held data and cancelling of requests"
+not_owns = "The content of a request, the engine"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/queue"
+uses = ["contract", "protocol", "requests", "wire"]
+
+[components.access]
+owns = "Who an app is, what the person allowed it, and the pause of an app that crashes the engine"
+not_owns = "The Allow screen"
+folder = [
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/AppIdentity.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/Access.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/CrashMarks.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/GrantStore.kt",
+]
+uses = ["contract", "protocol", "queue", "requests"]
+
+[components.pictures]
+owns = "Decoding pictures in an isolated process without a permission, a file or a network"
+not_owns = "What a picture is used for"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/pictures"
+uses = ["contract", "requests", "wire"]
+
+[components.conversation]
+owns = "Which turns the model reads, and when a new request continues the live chat"
+not_owns = "Running the model"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/conversation"
+uses = ["requests"]
+
+[components.gpu]
+owns = "Whether a model may use the GPU, also after a GPU crash"
+not_owns = "Loading a model"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/engine/BackendCrashGuard.kt"
+uses = ["models"]
+
+[components.lifecycle]
+owns = "When a model must leave or may enter memory, the heat limit, and the foreground notification"
+not_owns = "Loading and unloading itself"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/lifecycle"
+uses = ["contract", "models", "requests"]
+
+[components.engine]
+owns = "The chat model in memory, the one live chat, and every call to LiteRT-LM for an answer"
+not_owns = "Apps, access and the order of requests"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/engine"
+uses = ["contract", "conversation", "gpu", "lifecycle", "models", "protocol", "queue", "requests", "settings", "wire"]
+
+[components.embed]
+owns = "The search model in memory, and every vector"
+not_owns = "Answers"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/embed"
+uses = ["contract", "gpu", "lifecycle", "models", "queue", "requests", "settings", "wire"]
+
+[components.control]
+owns = "Carrying out the commands of the screens, and the list of recent requests"
+not_owns = "Any rule of the component that it calls"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control"
+uses = ["access", "contract", "embed", "engine", "gpu", "lifecycle", "models", "protocol", "queue", "requests", "settings"]
+
+[components.server]
+owns = "Starting the server process, connecting its components, and the service that clients bind to"
+not_owns = "Any rule"
+folder = [
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/WakeService.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/NimbusService.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/ServerCore.kt",
+]
+uses = ["*"]
+
+[components.screens]
+owns = "Every screen of the app, also the Allow screen"
+not_owns = "Any rule of the server. It reaches the server through protocol and the SDK"
+folder = [
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/AllowActivity.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/AppsScreen.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/ChatPresentation.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/HomeScreen.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/LineIcons.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/MainActivity.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/MarkdownPresentation.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/MathText.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/ModelsScreen.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/Parts.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/RuntimeChatScreen.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/RuntimeViewModel.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/RuntimeVisuals.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/ServerLink.kt",
+  "ai-runtime/src/main/java/com/nimbus/ai/runtime/SettingsScreen.kt",
+]
+uses = ["access", "contract", "models", "protocol", "sdk"]

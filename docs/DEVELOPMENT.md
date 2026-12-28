@@ -11,11 +11,12 @@
 | `sample/` | A small client app. The phone tests drive it |
 | `bench/` | The quality test and the results |
 | `docs/` | Requirements, contract, architecture, decisions, security |
-| `spikes/` | Experiments that decided a design question |
+| `spikes/` | [Experiments](../spikes/README.md) that decided a design question |
+| `scripts/` | Setup and checks |
 
 ## Build
 
-You need JDK 17 and Android SDK Platform 35. Run every command from the repository root. On Windows, write `gradlew.bat` for `./gradlew`.
+You need JDK 17, Android SDK Platform 35, Node.js, Bash and [uv](https://docs.astral.sh/uv/). Run every command from the repository root. On Windows, write `gradlew.bat` for `./gradlew`.
 
 1. Get the code.
 
@@ -23,10 +24,10 @@ You need JDK 17 and Android SDK Platform 35. Run every command from the reposito
    git clone https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime.git
    ```
 
-2. Build the dev app and the sample.
+2. Check the tools, and build the dev app and the sample.
 
    ```bash
-   ./gradlew :ai-runtime:assembleDebug :sample:assembleDebug -Pdev --dependency-verification=strict
+   uv run --no-project python scripts/setup.py
    ```
 
 3. Install both on the phone.
@@ -45,6 +46,8 @@ Nimbus AI Dev (`com.nimbus.ai.runtime.dev`) installs beside the released app and
 
 | Task | Command |
 |---|---|
+| Every check that needs no phone. CI runs the same | `uv run --no-project python scripts/check.py` |
+| Check the code against the [component map](architecture/components.toml) | `uv run --no-project python scripts/structure.py` |
 | Unit tests | `./gradlew :sdk:testDebugUnitTest :sdk-testing:testDebugUnitTest :ai-runtime:testDebugUnitTest --dependency-verification=strict` |
 | SDK archive for client apps, in `build/sdk/` | `./gradlew sdkZip` |
 | Build a client app from the [integration guide](INTEGRATION.md) | `uv run --no-project python scripts/check_guide.py`, then `./gradlew -p var/guide :app:testDebugUnitTest :app:assembleDebug` |

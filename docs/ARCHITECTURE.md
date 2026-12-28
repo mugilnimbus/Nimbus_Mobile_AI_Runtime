@@ -18,23 +18,13 @@ It answers the [requirements](REQUIREMENTS.md) and serves the [client contract](
 Client app ── SDK ──┐                    ┌── Screen process: Home, Models, Apps, Settings, Try it
                     │ client contract    │ client contract (Try it) + private control interface
                     ▼                    ▼
-Server process:  gate ──▶ queue ──▶ conversation ──▶ engine ──▶ LiteRT-LM (GPU, CPU)
+Server process:  access, wire ──▶ queue ──▶ engine, with conversation ──▶ LiteRT-LM (GPU, CPU)
                             │                          │
                             └──── lifecycle ───────────┘      control · embed
 Picture process: pictures (isolated, only while a request has a picture)
 ```
 
-| Part | Layer | Owns | Must not |
-|---|---|---|---|
-| `gate` | Core | Caller identity, access grants, input limits, crash marks, one ending for each request | Know the engine |
-| `queue` | Core | Order, fairness, time limits, cancel | Read content |
-| `conversation` | Core | Request to engine turns, cache lookup by app and key | Store text on disk |
-| `engine` | Platform | The adapter for LiteRT-LM, GPU and CPU choice, the one live chat | Know apps or access |
-| `lifecycle` | Platform | Load, idle timer, memory watch, heat, foreground notification | Be changed by a client |
-| `control` | Platform | The control interface, the settings record, model files: catalog, download, checksum, import, deletion | Be reached by another app |
-| `pictures` | Platform | Decoding of pictures in an isolated process | Have a permission, a file or a network |
-| `embed` | Platform | EmbeddingGemma 2: text and sound on the CPU, pictures on the GPU | Use the answer lane |
-| `sdk` | Public | Connect, signature check, events, one retry | Depend on the app's code |
+The [component map](architecture/components.toml) says what each part owns and what it may use. `scripts/structure.py` checks the code against it. The [front-end contract](architecture/contracts/frontend.md) lists what each screen needs.
 
 ## Rules
 
@@ -51,6 +41,7 @@ Picture process: pictures (isolated, only while a request has a picture)
 - Nimbus AI's own user ID needs no grant, so Try it works. All other limits apply to it.
 - The client sends its pictures again with each request, so the server keeps none.
 - An idle model also leaves memory when available memory falls by 1 GB, because `lowMemory` comes too late on HyperOS.
+- The search model reads text and sound on the CPU, and pictures on the GPU.
 - Embeddings have their own lane, so a search does not wait for an answer.
 - The search model loads its parts for pictures and sound only when a request needs them. They stay until the model leaves memory.
 - One function ends a request. It sends the final event and starts the idle timer again.

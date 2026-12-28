@@ -4,6 +4,11 @@
 /.worktrees/
 /graphify-out/
 
+# Raw output of experiments and benchmarks
+/.spikes/
+/.bench/
+__pycache__/
+
 # Local IDE, Gradle and generated build output
 /.idea/
 /.gradle/

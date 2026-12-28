@@ -1,4 +1,4 @@
-# Tests each change without a phone: unit tests, the contract examples, a shrunk release build and the architecture model.
+# Runs scripts/check.py for each change: every check that needs no phone.
 name: CI
 
 on:
@@ -23,15 +23,5 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Unit tests, SDK archive, sample and release build
-        run: >
-          ./gradlew --no-daemon
-          :sdk:testDebugUnitTest :sdk-testing:testDebugUnitTest :ai-runtime:testDebugUnitTest
-          sdkZip :sample:assembleDebug :ai-runtime:assembleRelease
-          --dependency-verification=strict
-      - name: Build a client app from the integration guide
-        run: python3 scripts/check_guide.py && ./gradlew --no-daemon -p var/guide :app:testDebugUnitTest :app:assembleDebug
-      - name: Check the APK
-        run: scripts/check-apk.sh ai-runtime/build/outputs/apk/release/ai-runtime-release-unsigned.apk
-      - name: Check the architecture model
-        run: node docs/architecture/check.mjs
+      - name: Run every check
+        run: python3 scripts/check.py
