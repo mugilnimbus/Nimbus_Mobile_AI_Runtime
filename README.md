@@ -9,8 +9,8 @@ It keeps one model on the graphics chip (GPU), gives each app its turn, and talk
 **[Download the app](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/releases)**
 
 <p>
-  <img src="docs/images/home.png" width="240" alt="Home: the model is loaded, with its speed and the phone's temperature">
-  <img src="docs/images/chat.png" width="240" alt="Chat: an answer with a numbered list, and the used tokens">
+  <img src="docs/images/home.png" width="240" alt="Home: the server is ready, with free memory, temperature, speed and the models">
+  <img src="docs/images/models.png" width="240" alt="Models: what is on the phone, and what each model reads">
 </p>
 
 ## What it does
@@ -36,7 +36,7 @@ It keeps one model on the graphics chip (GPU), gives each app its turn, and talk
 1. On the phone, open the [releases](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/releases) and download `nimbus-ai-<version>.apk`.
 2. Open the file. If Android asks, allow the install.
 3. Open Nimbus AI, go to **Models**, and download the model marked **Recommended**.
-4. Go to **Chat** and ask something.
+4. Tap **Try it** on Home and ask something.
 
 An update installs over the old version and keeps your models and your allowed apps.
 
@@ -77,9 +77,9 @@ The method is in [bench/README.md](bench/README.md).
 
 | You see | Do this |
 |---|---|
-| "Not enough free memory" | Close large apps, or choose 4K under **Settings › Advanced**, then try again |
-| The first answer takes 10 seconds | The model loads. The next answers are faster. **Settings › Fast** keeps it loaded |
-| "GPU turned off after a crash" | On **Home**, select **Try the GPU again** |
+| "Not enough free memory" | Close large apps, or choose 4K under **Chat length** on Home, then try again |
+| The first answer takes 10 seconds | The model loads. The next answers are faster. **Sleep after › Never** on Home keeps it loaded |
+| "The GPU is off after a crash" | On **Home**, select **Try again** |
 | **File changed** on a model | Remove it in **Models**, and download it again |
 | A download does not finish with the app closed | Open Nimbus AI. It checks and installs the model |
 | Another app says that Nimbus AI did not start | Open Nimbus AI once. On Xiaomi phones, also allow **Autostart** in the phone's app settings |

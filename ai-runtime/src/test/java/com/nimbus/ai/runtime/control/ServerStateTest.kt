@@ -23,7 +23,7 @@ class ServerStateTest {
     fun everyFieldSurvivesTheTrip() {
         val state = ServerState(
             models = listOf(model("a"), model("b").copy(accelerates = "a")), defaultId = "a",
-            engine = EngineState("a", true, "GPU", 6_800, "Model b", "No app is connected"),
+            engine = EngineState("a", true, "GPU", 6_800, "Model b", "No app is connected"), searchLoaded = true,
             download = DownloadState("b", 7, 5_000_000_000, 6_000_000_000, 2, 0), fileWork = "Checking",
             running = OpenRequest("app.one", 1_790_000_000_000), waiting = listOf(OpenRequest("app.two", 2)),
             recent = listOf(RecentRequest("app.one", 3, 4, "stop", 57, 14, 71, 900.5, 21.25), RecentRequest("app.two", 5, 6, "TIMEOUT")),

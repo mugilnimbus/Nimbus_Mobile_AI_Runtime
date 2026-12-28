@@ -68,6 +68,7 @@ internal class ServerCore private constructor(context: Context) {
         model.changed = control::changed
         model.unloaded = foreground::modelLeft
         embeddings.unloaded = foreground::modelLeft
+        embeddings.changed = control::changed
         queue.changed = control::changed
         context.registerComponentCallbacks(object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) {

@@ -89,6 +89,7 @@ internal class RuntimeViewModel(application: Application) : AndroidViewModel(app
 
     fun load(id: String) = command(ControlAction.LOAD_MODEL, "model_id" to id)
     fun unload() = command(ControlAction.UNLOAD_MODEL)
+    fun unloadSearch() = command(ControlAction.UNLOAD_SEARCH)
     fun activate(id: String) = command(ControlAction.SET_DEFAULT_MODEL, "model_id" to id)
     fun delete(id: String) = command(ControlAction.DELETE_MODEL, "model_id" to id)
     fun download(model: CatalogModel) = command(ControlAction.DOWNLOAD_MODEL, "model_id" to model.id)
@@ -163,7 +164,7 @@ internal class RuntimeViewModel(application: Application) : AndroidViewModel(app
 
     private fun explain(error: NimbusError): String = when (error.code) {
         NimbusErrorCode.CONTEXT_EXCEEDED -> "${error.requiredTokens ?: "Too many"} of ${error.contextTokens} tokens: " +
-            if (_state.value.server.settings.rolling) "the message and the chat instruction are too long together. Shorten one of them" else "this chat is full. Start a new chat, or turn on Rolling context in Settings"
+            if (_state.value.server.settings.rolling) "the message and the chat instruction are too long together. Shorten one of them" else "this chat is full. Start a new chat, or turn on Long chats go on in Settings"
         else -> error.message
     }
 

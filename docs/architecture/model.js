@@ -18,7 +18,7 @@ window.ARCH_MODEL = {
     { id: 'failure', name: 'Failure', fields: { code: 'enum', message: 'text', retryable: 'boolean', retry_after_ms: 'integer' } },
     { id: 'access_request', name: 'Access request', fields: { permissions: 'enum[]', reason: 'text' } },
     { id: 'crash_mark', name: 'Crash mark', fields: { package: 'string', lane: 'enum', started_at: 'timestamp', crashes: 'integer' } },
-    { id: 'settings', name: 'Settings', fields: { default_model: 'string', context_tokens: 'integer', idle_minutes: 'integer', preset: 'enum' } },
+    { id: 'settings', name: 'Settings', fields: { default_model: 'string', context_tokens: 'integer', idle_minutes: 'integer' } },
     { id: 'owner_command', name: 'Owner command', fields: { action: 'enum', value: 'json' } },
     { id: 'model_file', name: 'Model file', fields: { model_id: 'string', sha256: 'string', bytes: 'integer' } },
     { id: 'server_state', name: 'Server state', fields: { model: 'string', loaded: 'boolean', running_for: 'string', waiting: 'integer', message: 'text' } }

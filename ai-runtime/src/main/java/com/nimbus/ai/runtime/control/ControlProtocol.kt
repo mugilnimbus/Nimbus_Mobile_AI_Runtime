@@ -16,6 +16,7 @@ import org.json.JSONObject
 internal object ControlAction {
     const val LOAD_MODEL = "load_model"
     const val UNLOAD_MODEL = "unload_model"
+    const val UNLOAD_SEARCH = "unload_search"
     const val SET_DEFAULT_MODEL = "set_default_model"
     const val DELETE_MODEL = "delete_model"
     const val DOWNLOAD_MODEL = "download_model"
@@ -66,6 +67,7 @@ internal data class ServerSettings(
         const val ROLLING = "rolling_context"
         const val TRY_IT_INSTRUCTIONS = "try_it_instructions"
         val CONTEXT_CHOICES = listOf(4_096, 8_192, 16_384)
+        val IDLE_CHOICES = listOf(2, 5, 30, 0)
         const val MAX_IDLE_MINUTES = 240
         const val MAX_INSTRUCTIONS = 4_000
     }
@@ -106,6 +108,8 @@ internal data class ServerState(
     val models: List<InstalledModel> = emptyList(),
     val defaultId: String? = null,
     val engine: EngineState = EngineState(),
+    /** The search model is in memory. */
+    val searchLoaded: Boolean = false,
     val download: DownloadState? = null,
     /** Slow work on a model file, such as a check or an import, in words for the person. */
     val fileWork: String? = null,
@@ -130,6 +134,7 @@ internal data class ServerState(
         .put("models", JSONArray(models.map { it.toJson() })).putOpt("default", defaultId)
         .put("engine", JSONObject().putOpt("loaded", engine.loadedId).put("by_hand", engine.loadedByHand).putOpt("backend", engine.backend)
             .put("load_ms", engine.loadMs).putOpt("loading", engine.loadingName).putOpt("last_unload", engine.lastUnload))
+        .put("search_loaded", searchLoaded)
         .putOpt("download", download?.let {
             JSONObject().put("model", it.modelId).put("id", it.downloadId).put("bytes", it.downloadedBytes).put("total", it.totalBytes)
                 .put("status", it.status).put("reason", it.reason)
@@ -151,6 +156,7 @@ internal data class ServerState(
                 models = json.getJSONArray("models").objects().map(::installedModel),
                 defaultId = json.text("default"),
                 engine = EngineState(engine.text("loaded"), engine.getBoolean("by_hand"), engine.text("backend"), engine.getLong("load_ms"), engine.text("loading"), engine.text("last_unload")),
+                searchLoaded = json.getBoolean("search_loaded"),
                 download = json.optJSONObject("download")?.let {
                     DownloadState(it.getString("model"), it.getLong("id"), it.getLong("bytes"), it.getLong("total"), it.getInt("status"), it.getInt("reason"))
                 },

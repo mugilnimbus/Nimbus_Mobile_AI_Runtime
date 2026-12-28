@@ -7,16 +7,27 @@ Each version lists what was added, changed, fixed and removed.
 ### Changed
 
 - **Rolling context.** A long chat goes on, in every app. When the context has no room for the next answer, the model stops reading the oldest messages. The instructions and tools of the app always stay. `leftOutTurns` in `completed` says how many turns the model did not read. Before, the app got `CONTEXT_EXCEEDED`.
-- **Settings → Advanced → Rolling context** turns it off for all apps. A client app cannot change it.
-- In the Chat tab, a line marks the messages that the model no longer reads.
+- **Settings › Long chats go on** turns it off for all apps. A client app cannot change it.
+- In Try it, a line marks the messages that the model no longer reads.
 
 **Breaking for apps that use `embed`:** build with the SDK of this version. `apiVersion` is 2. The new SDK needs this version of Nimbus AI.
 
 - **Search in pictures, sounds and videos.** `embed` takes a list of `EmbeddingInput`: text, pictures, sound, or a mix. `EmbeddingInput.video` in the SDK makes one from a video. Before, it took only texts.
 - EmbeddingGemma 2 · Search (485 MB) replaces EmbeddingGemma 2 · Text search (165 MB). Download it in Models, then remove the old one. Vectors of texts stay the same.
 
+**A new layout for the app.** Nimbus AI serves other apps first, so the screens now follow that work. The colours stay.
+
+| Screen | What changed |
+|---|---|
+| Home | The state, free memory, temperature and speed at a glance. Problems come first, each with its button. Models load and unload with one tap. **Sleep after** and **Chat length** are here too |
+| Apps | Which app works or waits now, with its icon. Tap an app for its permissions, its requests and **Remove access** |
+| Models | The used storage as a bar, and icons for what each model reads. Tap a model for all actions and details |
+| Settings | Each row shows its value. A tap explains it, and shows how much memory a longer chat takes |
+| Try it | Was the Chat tab. It opens from Home or from a model, and holds its own instruction |
+
 ### Removed
 
+- The presets Battery saver, Balanced and Fast. They only changed the idle time, which **Sleep after** sets.
 - `embed` for a list of strings.
 
 ## 2.0.0-beta.1

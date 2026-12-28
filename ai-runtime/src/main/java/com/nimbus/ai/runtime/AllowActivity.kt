@@ -137,10 +137,10 @@ class AllowActivity : ComponentActivity() {
 
 /** A permission in words for the person. */
 internal fun permissionText(permission: String): String = when (permission) {
-    NimbusPermission.CHAT -> "Send text to the model and read its answers"
-    NimbusPermission.IMAGES -> "Send pictures to the model"
-    NimbusPermission.AUDIO -> "Send sound to the model"
-    NimbusPermission.EMBEDDINGS -> "Turn what it sends into numbers for search"
+    NimbusPermission.CHAT -> "Ask the model"
+    NimbusPermission.IMAGES -> "Send pictures"
+    NimbusPermission.AUDIO -> "Send sound"
+    NimbusPermission.EMBEDDINGS -> "Make search data from what it sends"
     else -> permission
 }
 
@@ -155,12 +155,12 @@ private fun AllowScreen(app: AppIdentity, wanted: Set<String>, had: Set<String>,
             }
             RuntimeHeroCard {
                 Text("Allow ${app.label} to use the model on this phone?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(app.packageName, color = Aurora.colors.muted)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { AppIcon(app.packageName, 36.dp); Text(app.packageName, color = Aurora.colors.muted) }
                 Text(if (had.isEmpty()) "It will be able to:" else "It asks for more. It will also be able to:", fontWeight = FontWeight.SemiBold)
-                (wanted - had).forEach { Text("• ${permissionText(it)}") }
+                (wanted - had).forEach { PermissionLine(it) }
                 if (had.isNotEmpty()) {
                     Text("It can already:", fontWeight = FontWeight.SemiBold)
-                    had.forEach { Text("• ${permissionText(it)}", color = Aurora.colors.muted) }
+                    had.forEach { PermissionLine(it, muted = true) }
                 }
                 Text("What it sends to the model stays on this phone inside Nimbus AI. You can remove the access on the Apps tab.", style = MaterialTheme.typography.bodyMedium, color = Aurora.colors.muted)
             }
@@ -169,7 +169,7 @@ private fun AllowScreen(app: AppIdentity, wanted: Set<String>, had: Set<String>,
                 Text("“$reason”")
                 Text("Nimbus AI did not check this.", style = MaterialTheme.typography.bodySmall, color = Aurora.colors.muted)
             }
-            message?.let { Text(it, Modifier.padding(horizontal = 4.dp), color = RuntimeRed) }
+            message?.let { Text(it, Modifier.padding(horizontal = 4.dp), color = Aurora.colors.bad) }
             Button(onClick = allow, enabled = ready, modifier = Modifier.fillMaxWidth()) { Text("Allow") }
             OutlinedButton(onClick = refuse, modifier = Modifier.fillMaxWidth()) { Text("Don't allow") }
         }

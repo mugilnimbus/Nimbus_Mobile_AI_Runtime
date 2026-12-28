@@ -118,6 +118,9 @@ fun isCompatibleRuntimeModelName(name: String) = name.endsWith(".litertlm", igno
 /** What a request to this model can hold, in the words of the contract. */
 val InstalledModel.inputs: List<String> get() = listOfNotNull("text", "image".takeIf { ModelCapability.VISION in capabilities }, "audio".takeIf { ModelCapability.AUDIO in capabilities })
 
+/** The name without its extra words, for the screen. A retired file keeps them, so it differs from the one that replaced it. The contract uses the whole name. */
+val InstalledModel.shortName: String get() = if (isRetired) name else name.substringBefore(" ·")
+
 val InstalledModel.isEmbedding get() = ModelCapability.EMBEDDING in capabilities
 
 /** True for a file of an earlier version that nothing uses now. It is only listed, so the person can free its space. */

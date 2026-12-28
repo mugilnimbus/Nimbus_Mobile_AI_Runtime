@@ -112,6 +112,7 @@ internal class ControlDesk(private val context: Context, private val core: Serve
                 try { core.model.load(id) } finally { core.foreground.workEnded() }
             }
             ControlAction.UNLOAD_MODEL -> if (!core.model.unload("You unloaded it")) busy()
+            ControlAction.UNLOAD_SEARCH -> if (!core.embeddings.unload("You unloaded it")) busy()
             ControlAction.SET_DEFAULT_MODEL -> files.withLock { core.models.activate(id); core.model.defaultChosen() }
             ControlAction.DELETE_MODEL -> files.withLock {
                 var free = false
@@ -204,7 +205,7 @@ internal class ControlDesk(private val context: Context, private val core: Serve
     private fun state(): ServerState {
         val open = core.queue.open()
         return ServerState(
-            models = core.models.installed(), defaultId = core.models.active()?.id, engine = core.model.state, download = core.models.pending(),
+            models = core.models.installed(), defaultId = core.models.active()?.id, engine = core.model.state, searchLoaded = core.embeddings.isLoaded, download = core.models.pending(),
             fileWork = fileWork, running = open.running, waiting = open.waiting, recent = core.recent.list(), settings = core.settings.current,
             damaged = core.models.installed().filter(core.models::isDamaged).map { it.id }.toSet(),
             apps = core.access.current(), gpuBlocked = GpuCrashGuard(context).knownUnsafe(), problem = problem

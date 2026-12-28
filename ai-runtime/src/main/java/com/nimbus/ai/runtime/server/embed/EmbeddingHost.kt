@@ -56,6 +56,8 @@ internal class EmbeddingHost(
 
     /** Called after the model left memory, from any thread. */
     @Volatile var unloaded: () -> Unit = {}
+    /** Called after [isLoaded] changed, from any thread. */
+    @Volatile var changed: () -> Unit = {}
     val isLoaded: Boolean get() = engine != null
 
     fun installedModel(): InstalledModel? = models.installed().firstOrNull { it.isEmbedding && !it.isRetired }
@@ -133,6 +135,7 @@ internal class EmbeddingHost(
             Log.i(TAG, "Embedding model loaded" + wanted.media.joinToString("") { " +${it.name}" } + if (pictures) " on ${choice.name}" else "")
             engine = created
             loaded = wanted
+            changed()
             return created
         }
         throw ServerFailure(NimbusErrorCode.MODEL_LOAD_FAILED, "${model.name} could not start on this phone")
@@ -161,6 +164,7 @@ internal class EmbeddingHost(
         runCatching { old.close() }
         Log.i(TAG, "Embedding model unloaded: $reason")
         unloaded()
+        changed()
     }
 
     companion object {

@@ -75,4 +75,4 @@ The app needs a real phone: the model runs on the GPU of a 64-bit ARM phone, not
 | `Unsupported class file major version 69` | LiteRT-LM ships Java 25 class files. The root `build.gradle.kts` sets an R8 version that reads them; do not remove it |
 | Tests pass, but the phone throws `PatternSyntaxException` | Android refuses a `}` that is not escaped in a regular expression. `AndroidRegexTest` finds it |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The installed app has another key |
-| The dev app uses the CPU after a crash test | Select **Try the GPU again** on Home |
+| The dev app uses the CPU after a crash test | Select **Try again** on Home |

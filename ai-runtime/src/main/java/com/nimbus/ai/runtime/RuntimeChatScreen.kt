@@ -12,8 +12,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,19 +26,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -73,9 +59,15 @@ import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import com.nimbus.ai.runtime.control.ServerSettings
 
 @Composable
-internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationVisible: Boolean, onModels: () -> Unit) {
+internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, onBack: () -> Unit) {
     var prompt by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val partialBucket = (state.partialText.length + state.partialReasoning.length) / 160
@@ -94,30 +86,25 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationV
         if (last >= 0) listState.scrollToItem(last)
     }
 
+    var instruction by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundButton(LineIcons.Back, "Back", onClick = onBack)
+            Text("Try ${state.serving?.shortName ?: "a model"}", Modifier.weight(1f).padding(horizontal = 10.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            RoundButton(LineIcons.Add, "New chat", state.messages.isNotEmpty(), onClick = vm::clearChat)
+            RoundButton(LineIcons.Settings, "Instruction for this chat") { instruction = true }
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (state.serving == null) {
-                item(key = "no-model") {
-                    RuntimeHeroCard {
-                        Text("Choose a model to start", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text("Download Gemma 4 E4B, the recommended model.", color = Aurora.colors.muted)
-                        GradientButton("Open the model library", onClick = onModels, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            } else if (state.messages.isEmpty() && !state.generating) {
-                item(key = "welcome") {
-                    RuntimeHeroCard {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            NimbusLogo(28.dp)
-                            Text("Private on-device chat", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        }
-                        Text("Your messages stay on this phone. Answers can still be inaccurate, so verify important information.", color = Aurora.colors.muted)
-                    }
+            if (state.messages.isEmpty() && !state.generating) item(key = "welcome") {
+                Column(Modifier.fillMaxWidth().padding(top = 72.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    NimbusLogo(72.dp)
+                    Text("See how the model answers", style = MaterialTheme.typography.titleMedium)
+                    Small("It stays on this phone. An answer can be wrong.")
                 }
             }
             items(state.messages.take(state.leftOut), key = { it.id }) { MessageBubble(it) }
@@ -127,40 +114,44 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationV
             else if (state.partialReasoning.isNotEmpty()) item(key = "thinking") { ThinkingIndicator("Thinking: " + state.partialReasoning.takeLast(120).substringAfterLast('\n').trim()) }
             else if (state.generating) item(key = "loading-response") { ThinkingIndicator(state.waitingFor) }
         }
-        if (!state.generating) ChatTools(state, onPicture = { pickPictures.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, vm)
+        ChatExtras(state, vm)
         ChatComposer(
             prompt,
             { prompt = it.take(80_000) },
             state,
-            navigationVisible,
+            { pickPictures.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            { vm.thinkFirst(!state.thinkFirst) },
             ::submit,
             vm::stop
         )
     }
+    if (instruction) Sheet({ instruction = false }) { Instruction(state.server.settings.tryItInstructions) { vm.updateSettings(state.server.settings.copy(tryItInstructions = it)); instruction = false } }
 }
 
-/** What belongs to the next message, and the size of this chat. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChatTools(state: RuntimeUiState, onPicture: () -> Unit, vm: RuntimeViewModel) {
-    val serving = state.serving ?: return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (state.attached.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            state.attached.forEachIndexed { index, picture ->
-                Box(Modifier.clickable(onClickLabel = "Remove this picture") { vm.detach(index) }) {
-                    Thumbnail(picture, 56.dp)
-                    Icon(Icons.Default.Close, "Remove picture ${index + 1}", Modifier.align(Alignment.TopEnd).size(20.dp).background(Aurora.colors.background.copy(alpha = .8f), CircleShape).padding(2.dp))
-                }
+private fun Instruction(saved: String, save: (String) -> Unit) {
+    var text by rememberSaveable { mutableStateOf(saved) }
+    SheetTitle("Instruction", "How the model behaves in Try it. Each app sends its own.")
+    OutlinedTextField(text, { text = it.take(ServerSettings.MAX_INSTRUCTIONS) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 10, shape = RoundedCornerShape(18.dp))
+    GradientButton("Save", onClick = { save(text) }, enabled = text != saved, modifier = Modifier.fillMaxWidth())
+}
+
+/** The pictures of the next message, and how full this chat is. */
+@Composable
+private fun ChatExtras(state: RuntimeUiState, vm: RuntimeViewModel) = Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (state.attached.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        state.attached.forEachIndexed { index, picture ->
+            Box(Modifier.clickable(onClickLabel = "Remove this picture") { vm.detach(index) }) {
+                Thumbnail(picture, 56.dp)
+                Icon(LineIcons.Close, "Remove picture ${index + 1}", Modifier.align(Alignment.TopEnd).size(20.dp).background(Aurora.colors.background.copy(alpha = .8f), CircleShape).padding(2.dp))
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if ("image" in serving.inputs) AssistChip(onClick = onPicture, enabled = state.attached.size < 4, label = { Text("Picture") }, leadingIcon = { Icon(Icons.Default.Image, null, Modifier.size(18.dp)) })
-            FilterChip(state.thinkFirst, onClick = { vm.thinkFirst(!state.thinkFirst) }, label = { Text("Think first") }, leadingIcon = { Icon(if (state.thinkFirst) Icons.Default.Check else Icons.Default.Psychology, null, Modifier.size(18.dp)) })
-            if (state.messages.isNotEmpty()) AssistChip(onClick = vm::clearChat, label = { Text("New chat") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
-        }
-        if (state.usedTokens != null && state.contextTokens != null) {
-            Text("%,d of %,d tokens used".format(state.usedTokens, state.contextTokens), style = MaterialTheme.typography.labelSmall, color = Aurora.colors.muted)
-        }
+    }
+    val used = state.usedTokens
+    val whole = state.contextTokens
+    if (used != null && whole != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ShareBar(listOf(used.toFloat() / whole to MaterialTheme.colorScheme.primary), Modifier.weight(1f))
+        Small("%,d / %,d".format(used, whole), modifier = Modifier.semantics { contentDescription = "$used of $whole tokens used" })
     }
 }
 
@@ -219,9 +210,9 @@ private fun AssistantBubble(answer: String, reasoning: String, streaming: Boolea
                 if (reasoning.isNotBlank()) {
                     Surface(onClick = { showReasoning = !showReasoning }, shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = .10f)) {
                         Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.Psychology, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(LineIcons.Think, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
                             Text(if (showReasoning) "Hide model reasoning" else "Show model reasoning", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            Icon(if (showReasoning) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(if (showReasoning) LineIcons.Up else LineIcons.Down, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                     if (showReasoning) RichMarkdown(reasoning)
@@ -359,15 +350,15 @@ private fun ChatComposer(
     prompt: String,
     onPrompt: (String) -> Unit,
     state: RuntimeUiState,
-    navigationVisible: Boolean,
+    onPicture: () -> Unit,
+    onThink: () -> Unit,
     onSubmit: () -> Unit,
     onStop: () -> Unit
 ) {
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .padding(bottom = if (navigationVisible) 94.dp else 0.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         val composerShape = RoundedCornerShape(30.dp)
@@ -384,13 +375,15 @@ private fun ChatComposer(
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    if (state.serving != null && ModelCapability.VISION in state.serving.capabilities) RoundButton(LineIcons.Image, "Add pictures", !state.generating && state.attached.size < 4, onClick = onPicture)
+                    RoundButton(LineIcons.Think, if (state.thinkFirst) "Think first is on" else "Think first is off", !state.generating, on = state.thinkFirst, onClick = onThink)
                     OutlinedTextField(
                         value = prompt,
                         onValueChange = onPrompt,
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text(if (state.serving == null) "Choose a model first" else "Message ${state.serving.name.substringBefore(" ·")}") },
+                        placeholder = { Text(if (state.serving == null) "Choose a model first" else "Ask something") },
                         enabled = state.serving != null && !state.generating,
                         minLines = 1,
                         maxLines = 4,
@@ -419,7 +412,7 @@ private fun ChatComposer(
                             Modifier.fillMaxSize().then(if (canSend) Modifier.background(auroraGradient()) else Modifier.background(aurora.muted.copy(alpha = .16f))),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(if (state.generating) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send, if (state.generating) "Stop generation" else "Send message", Modifier.size(20.dp))
+                            Icon(if (state.generating) LineIcons.Stop else LineIcons.Send, if (state.generating) "Stop generation" else "Send message", Modifier.size(20.dp))
                         }
                     }
                 }
