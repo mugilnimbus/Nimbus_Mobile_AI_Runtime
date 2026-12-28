@@ -178,14 +178,14 @@ internal fun <T> Choices(options: List<T>, chosen: T?, name: (T) -> String, pict
 internal fun Gauge(icon: ImageVector, value: String, unit: String, part: Float, meaning: String, color: Color, modifier: Modifier = Modifier) {
     val track = Aurora.colors.muted.copy(alpha = .2f)
     Column(modifier.clearAndSetSemantics { contentDescription = meaning }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(82.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(94.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize().padding(4.dp)) {
                 val stroke = Stroke(5.dp.toPx(), cap = StrokeCap.Round)
                 drawArc(track, 135f, 270f, false, style = stroke)
                 if (part > 0f) drawArc(color, 135f, 270f * part.coerceIn(.02f, 1f), false, style = stroke)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 Text(unit, style = MaterialTheme.typography.labelSmall, color = Aurora.colors.muted, maxLines = 1)
             }
             Box(Modifier.align(Alignment.BottomCenter)) { LineIcon(icon, null, 17.dp) }
@@ -308,11 +308,11 @@ internal fun PermissionLine(permission: String, muted: Boolean = false) = Row(ho
     Text(permissionText(permission), color = if (muted) Aurora.colors.muted else MaterialTheme.colorScheme.onSurface)
 }
 
-/** The app's own icon, as on the home screen of the phone. */
+/** The app's own icon, as on the home screen of the phone. Try it has a chat icon. */
 @Composable
 internal fun AppIcon(packageName: String, size: Dp = 40.dp) {
     val context = LocalContext.current
-    if (packageName == context.packageName) return NimbusLogo(size)
+    if (packageName == context.packageName) return IconTile(LineIcons.Chat, size = size)
     val picture = remember(packageName) { runCatching { context.packageManager.getApplicationIcon(packageName).toBitmap(144, 144).asImageBitmap() }.getOrNull() }
     if (picture == null) IconTile(LineIcons.Apps, size = size) else Image(picture, null, Modifier.size(size).clip(RoundedCornerShape(size * .26f)))
 }

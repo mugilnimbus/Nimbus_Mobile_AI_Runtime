@@ -102,7 +102,7 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, onBack: () 
         ) {
             if (state.messages.isEmpty() && !state.generating) item(key = "welcome") {
                 Column(Modifier.fillMaxWidth().padding(top = 72.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    NimbusLogo(72.dp)
+                    IconTile(LineIcons.Chat, size = 72.dp)
                     Text("See how the model answers", style = MaterialTheme.typography.titleMedium)
                     Small("It stays on this phone. An answer can be wrong.")
                 }

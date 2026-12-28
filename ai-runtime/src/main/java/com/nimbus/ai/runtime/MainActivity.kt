@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -112,7 +113,7 @@ private fun RuntimeApplication(vm: RuntimeViewModel) {
                 contentColor = MaterialTheme.colorScheme.onBackground,
                 snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (trying) 72.dp else RuntimeNavigationContentPadding.calculateBottomPadding())) },
                 topBar = {
-                    if (!trying) RuntimeHeader(tab) {
+                    if (!trying) RuntimeHeader(tab, state) {
                         when (tab) {
                             RuntimeTab.HOME -> if (state.serving != null) QuietButton("Try it", LineIcons.Chat) { trying = true }
                             RuntimeTab.MODELS -> RoundButton(LineIcons.Add, "Add a .litertlm file from this phone", state.server.fileWork == null) { importModel.launch(arrayOf("application/octet-stream", "*/*")) }
@@ -137,11 +138,18 @@ private fun RuntimeApplication(vm: RuntimeViewModel) {
 }
 
 @Composable
-private fun RuntimeHeader(tab: RuntimeTab, action: @Composable () -> Unit) = Row(
+private fun RuntimeHeader(tab: RuntimeTab, state: RuntimeUiState, action: @Composable () -> Unit) = Row(
     Modifier.fillMaxWidth().statusBarsPadding().padding(start = 22.dp, end = 16.dp, top = 8.dp, bottom = 4.dp).heightIn(min = 56.dp),
     verticalAlignment = Alignment.CenterVertically
 ) {
-    Text(if (tab == RuntimeTab.HOME) "Nimbus AI" else tab.label, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+    if (tab == RuntimeTab.HOME) {
+        NimbusLogo(46.dp)
+        Spacer(Modifier.width(14.dp))
+    }
+    Column(Modifier.weight(1f)) {
+        Text(if (tab == RuntimeTab.HOME) "Nimbus AI" else tab.label, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        if (tab == RuntimeTab.HOME) HomeStatus(state)
+    }
     action()
 }
 

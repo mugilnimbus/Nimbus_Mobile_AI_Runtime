@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,8 +37,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,7 +52,7 @@ internal fun HomeScreen(state: RuntimeUiState, vm: RuntimeViewModel, onModels: (
     var showDetails by rememberSaveable { mutableStateOf(false) }
 
     ScreenList {
-        item(key = "status") { StatusCard(state, device) { showDetails = true } }
+        item(key = "gauges") { GaugeCard(state, device) { showDetails = true } }
         val needs = needs(state, vm, onModels)
         if (needs.isNotEmpty()) {
             item(key = "needs-heading") { Section("Needs you") }
@@ -96,47 +96,54 @@ internal fun HomeScreen(state: RuntimeUiState, vm: RuntimeViewModel, onModels: (
     if (showDetails) Sheet({ showDetails = false }) { Details(state, device) }
 }
 
+/** What Nimbus AI does now, in one line under its name. Nothing on the screen moves when it changes. */
 @Composable
-private fun StatusCard(state: RuntimeUiState, device: DeviceReading, onDetails: () -> Unit) {
+internal fun HomeStatus(state: RuntimeUiState) {
     val context = LocalContext.current
     val running = state.server.running
-    val hot = device.thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
-    val (headline, detail) = when {
-        !state.connected -> "Starting" to "One moment"
-        state.serving == null -> "No model yet" to "Choose one to start"
-        hot -> "Phone too hot" to "Answers wait until it cools down"
-        state.loading -> "Loading" to state.server.engine.loadingName.orEmpty().substringBefore(" ·")
-        running != null -> appName(context, running.app) to "Working · ${seconds((System.currentTimeMillis() - running.arrivedAt).coerceAtLeast(0))}"
-        state.loadedId != null -> "Ready" to "Answers at once"
-        else -> "Ready" to "Loads when an app asks"
-    }
-    val color = when {
-        hot -> Aurora.colors.bad
-        state.busy || !state.connected -> MaterialTheme.colorScheme.primary
-        state.serving == null -> Aurora.colors.muted
-        else -> Aurora.colors.good
-    }
-    RuntimeHeroCard(Modifier.clip(RoundedCornerShape(26.dp)).clickable(onClickLabel = "Show speed and memory", role = Role.Button, onClick = onDetails)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            WorkRing(state.busy || !state.connected, color, 64.dp) { if (running != null) AppIcon(running.app, 38.dp) else NimbusLogo(42.dp) }
-            Column(Modifier.weight(1f)) {
-                Text(headline, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(detail, style = MaterialTheme.typography.bodyMedium, color = Aurora.colors.muted)
-            }
-            // Each app that waits for its turn.
-            val waiting = state.server.waiting
-            if (waiting.isNotEmpty()) Row(Modifier.semantics(mergeDescendants = true) { contentDescription = "${waiting.size} waiting" }, horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
-                waiting.take(3).forEach { AppIcon(it.app, 28.dp) }
-            }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var hot by remember { mutableStateOf(false) }
+    LaunchedEffect(running) {
+        while (true) {
+            now = System.currentTimeMillis()
+            hot = deviceReading(context).thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+            delay(if (running != null) 1_000 else 3_000)
         }
-        val written = writingSpeed(state)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            val free = device.freeMemoryBytes / GB
-            Gauge(LineIcons.Memory, "%.1f".format(free), "GB free", (free / (device.totalMemoryBytes / GB)).toFloat(), "%.1f gigabytes of memory are free".format(free), if (device.lowMemory) Aurora.colors.bad else MaterialTheme.colorScheme.primary)
-            Gauge(LineIcons.Heat, device.temperatureC?.let { "%.0f°".format(it) } ?: "—", device.thermalText, ((device.temperatureC ?: COOL) - COOL) / (HOT - COOL), "The phone is at ${device.temperatureC ?: "an unknown number of"} degrees: ${device.thermalText}",
-                if (device.thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) Aurora.colors.bad else MaterialTheme.colorScheme.primary)
-            Gauge(LineIcons.Speed, written?.let { "%.0f".format(it) } ?: "—", "tokens/s", ((written ?: 0.0) / FASTEST).toFloat(), written?.let { "The last long answer was written at %.0f tokens a second".format(it) } ?: "No speed yet", MaterialTheme.colorScheme.primary)
+    }
+    val waiting = state.server.waiting.size
+    val text = when {
+        !state.connected -> "Starting"
+        state.serving == null -> "No model yet"
+        hot -> "Too hot, waits"
+        state.loading -> "Loading ${state.server.engine.loadingName.orEmpty().substringBefore(" ·")}"
+        running != null -> "${appName(context, running.app)} · ${(now - running.arrivedAt).coerceAtLeast(0) / 1_000} s" + if (waiting > 0) " · $waiting waiting" else ""
+        else -> "Ready"
+    }
+    val accent = MaterialTheme.colorScheme.primary
+    Row(Modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            hot -> LineIcon(LineIcons.Heat, null, 18.dp, Aurora.colors.bad)
+            running != null -> WorkRing(true, accent, 24.dp) { AppIcon(running.app, 15.dp) }
+            state.loading || !state.connected -> WorkRing(true, accent, 16.dp) {}
+            else -> Box(Modifier.size(8.dp).background(if (state.serving == null) Aurora.colors.muted else Aurora.colors.good, CircleShape))
         }
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = Aurora.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The phone and the speed at a glance. A tap shows all numbers. */
+@Composable
+private fun GaugeCard(state: RuntimeUiState, device: DeviceReading, onDetails: () -> Unit) = RuntimeHeroCard(
+    Modifier.clip(RoundedCornerShape(26.dp)).clickable(onClickLabel = "Show speed and memory", role = Role.Button, onClick = onDetails)
+) {
+    val written = writingSpeed(state)
+    val accent = MaterialTheme.colorScheme.primary
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        val free = device.freeMemoryBytes / GB
+        Gauge(LineIcons.Memory, "%.1f".format(free), "GB free", (free / (device.totalMemoryBytes / GB)).toFloat(), "%.1f gigabytes of memory are free".format(free), if (device.lowMemory) Aurora.colors.bad else accent)
+        Gauge(LineIcons.Heat, device.temperatureC?.let { "%.0f°".format(it) } ?: "—", device.thermalText, ((device.temperatureC ?: COOL) - COOL) / (HOT - COOL), "The phone is at ${device.temperatureC ?: "an unknown number of"} degrees: ${device.thermalText}",
+            if (device.thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) Aurora.colors.bad else accent)
+        Gauge(LineIcons.Speed, written?.let { "%.0f".format(it) } ?: "—", "tokens/s", ((written ?: 0.0) / FASTEST).toFloat(), written?.let { "The last long answer was written at %.0f tokens a second".format(it) } ?: "No speed yet", accent)
     }
 }
 
