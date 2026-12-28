@@ -9,9 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** NFR-015: this server and any client of API version 1 understand each other. The SDK's tests read the same files. */
+/** NFR-015: this server and any client of API version 2 understand each other. The SDK's tests read the same files. */
 class ContractExamplesTest {
-    private fun file(name: String) = File("../ai-contract/fixtures/v1/$name.json").readText()
+    private fun file(name: String) = File("../ai-contract/fixtures/v2/$name.json").readText()
 
     @Test fun `the server accepts the request with every field`() {
         val request = RequestParser.parse(file("request-full"), 2)
@@ -24,7 +24,7 @@ class ContractExamplesTest {
 
     @Test fun `the server accepts the other requests`() {
         assertTrue(RequestParser.parse(file("request-schema")).responseSchema!!.contains("fruits"))
-        assertEquals(EmbeddingRequest(listOf("coffee", "train"), 256, 9_000, true), RequestParser.parseEmbeddings(file("request-embeddings")))
+        assertEquals(EmbeddingRequest(listOf(ServerTurn.User("coffee"), ServerTurn.User("train", listOf(Media(MediaKind.IMAGE, 0), Media(MediaKind.AUDIO, 1)))), 256, 9_000, true), RequestParser.parseEmbeddings(file("request-embeddings"), 2))
     }
 
     @Test fun `the server writes every event`() {

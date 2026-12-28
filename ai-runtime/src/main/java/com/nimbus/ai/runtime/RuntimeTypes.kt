@@ -88,17 +88,17 @@ val publicModels = listOf(
         deviceNote = "Needs a phone with 12 GB of memory or more and about 4 GB free"
     ),
     CatalogModel(
-        id = "embeddinggemma-2-text-270m",
-        title = "EmbeddingGemma 2 · Text search",
-        description = "Turns text into vectors for on-device search. Not a chat model.",
-        expectedBytes = 164_626_432L,
+        id = "embeddinggemma-2-740m",
+        title = "EmbeddingGemma 2 · Search",
+        description = "Turns text, pictures and sound into vectors for on-device search. Not a chat model.",
+        expectedBytes = 484_622_336L,
         license = "Apache-2.0",
-        capabilities = setOf(ModelCapability.EMBEDDING),
+        capabilities = setOf(ModelCapability.EMBEDDING, ModelCapability.VISION, ModelCapability.AUDIO),
         contextWindow = EmbeddingHost.MAX_INPUT_TOKENS,
-        url = "https://huggingface.co/litert-community/embeddinggemma-2-text-270m-litert-lm/resolve/9be6e8b90982095dc05c2bd162e4b954ee4dbac7/embeddinggemma-2-text-270m.litertlm?download=true",
-        source = "litert-community/embeddinggemma-2-text-270m-litert-lm",
-        sha256 = "2d079ee2f6f066b1f368e8d7c819f55214eaef1d0513b312321901f30ab286fb",
-        deviceNote = "Runs on the CPU and loads only when an app asks for embeddings"
+        url = "https://huggingface.co/litert-community/embeddinggemma-2-740m-litert-lm/resolve/8e39b14c46793eb93dbcda2aa21c6c7bf9779689/embeddinggemma-2-740m.litertlm?download=true",
+        source = "litert-community/embeddinggemma-2-740m-litert-lm",
+        sha256 = "e7a8a2204b91e0f96e92960e84a09a89212e1633dcb7575a9bf3378b4df77f4c",
+        deviceNote = "Loads only when an app asks for vectors"
     )
 )
 
@@ -107,7 +107,7 @@ const val RECOMMENDED_MODEL = "gemma-4-e4b-it"
 
 /** The default when the person did not choose one: the recommended model if it is installed, or else the first chat model. */
 internal fun automaticDefault(installed: List<InstalledModel>, recommendedId: String): InstalledModel? =
-    installed.filter { !it.isEmbedding && !it.isRetiredPack }.let { chat -> chat.firstOrNull { it.id == recommendedId } ?: chat.firstOrNull() }
+    installed.filter { !it.isEmbedding && !it.isRetired }.let { chat -> chat.firstOrNull { it.id == recommendedId } ?: chat.firstOrNull() }
 
 /** A downloaded chat model becomes the default, but it does not replace the recommended model. */
 internal fun downloadBecomesDefault(downloaded: InstalledModel, currentDefaultId: String?, recommendedId: String): Boolean =
@@ -120,8 +120,11 @@ val InstalledModel.inputs: List<String> get() = listOfNotNull("text", "image".ta
 
 val InstalledModel.isEmbedding get() = ModelCapability.EMBEDDING in capabilities
 
-/** True for an NPU pack that an earlier version installed. It is only listed, so the person can free its space. */
-val InstalledModel.isRetiredPack get() = accelerates != null
+/** True for a file of an earlier version that nothing uses now. It is only listed, so the person can free its space. */
+val InstalledModel.isRetired get() = accelerates != null || id == RETIRED_TEXT_SEARCH
+
+/** The search model of 2.0.0-beta.1. The new file holds the same text model, and reads pictures and sound too. */
+private const val RETIRED_TEXT_SEARCH = "embeddinggemma-2-text-270m"
 
 /** Auto prefers GPU and falls back to CPU. A GPU driver abort cannot be caught in Kotlin,
  * so [GpuCrashGuard] switches AUTO to CPU on a phone where GPU crashed the runtime. */
@@ -144,15 +147,15 @@ internal fun gpuNeedsFullPrecision(modelId: String): Boolean = modelId == "gemma
  * Apps never choose a model; the person chooses in Nimbus AI.
  */
 fun servingModel(loadedId: String?, default: InstalledModel?, installed: List<InstalledModel>): InstalledModel? =
-    installed.firstOrNull { it.id == loadedId && !it.isRetiredPack && !it.isEmbedding }
+    installed.firstOrNull { it.id == loadedId && !it.isRetired && !it.isEmbedding }
         ?: default?.takeIf { chosen -> installed.any { it.id == chosen.id } }
 
-/** Models in the order the Models screen lists them: the model that answers, other chat models, embeddings, then retired packs. */
+/** Models in the order the Models screen lists them: the model that answers, other chat models, embeddings, then retired files. */
 fun modelListOrder(installed: List<InstalledModel>, servingId: String?): List<InstalledModel> =
     installed.sortedBy { model ->
         when {
             model.id == servingId -> 0
-            model.isRetiredPack -> 3
+            model.isRetired -> 3
             model.isEmbedding -> 2
             else -> 1
         }

@@ -6,9 +6,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 
-/** NFR-015: this SDK and any server of API version 1 understand each other. The server's tests read the same files. */
+/** NFR-015: this SDK and any server of API version 2 understand each other. The server's tests read the same files. */
 class ContractExamplesTest {
-    private fun file(name: String) = File("../ai-contract/fixtures/v1/$name.json").readText()
+    private fun file(name: String) = File("../ai-contract/fixtures/v2/$name.json").readText()
     private fun event(name: String) = Wire.event(JSONObject(file(name)))
     private fun assertSame(name: String, written: String) = assertEquals(plain(JSONObject(file(name))), plain(JSONObject(written)))
 
@@ -35,7 +35,7 @@ class ContractExamplesTest {
     )))
 
     @Test fun `the SDK writes the request for vectors`() =
-        assertSame("request-embeddings", Wire.embeddingRequest(listOf("coffee", "train"), 256, Priority.BACKGROUND, 9_000))
+        assertSame("request-embeddings", Wire.embeddingRequest(listOf(EmbeddingInput("coffee"), EmbeddingInput("train", listOf(Attachment.image(byteArrayOf(1)), Attachment.audio(byteArrayOf(2))))), 256, Priority.BACKGROUND, 9_000))
 
     @Test fun `the SDK reads every event`() {
         val events = JSONArray(file("events")).let { list -> (0 until list.length()).map { Wire.event(list.getJSONObject(it)) } }

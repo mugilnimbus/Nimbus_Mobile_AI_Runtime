@@ -2,6 +2,7 @@ package com.nimbus.ai.sdk.testing
 
 import com.nimbus.ai.api.NimbusErrorCode
 import com.nimbus.ai.sdk.Availability
+import com.nimbus.ai.sdk.EmbeddingInput
 import com.nimbus.ai.sdk.Embeddings
 import com.nimbus.ai.sdk.FinishReason
 import com.nimbus.ai.sdk.NimbusClient
@@ -38,7 +39,7 @@ public class FakeNimbusClient : NimbusClient {
     private val scripts = ConcurrentLinkedQueue<Script>()
     private val embeddingFailures = ConcurrentLinkedQueue<NimbusError>()
     private val sent = CopyOnWriteArrayList<NimbusRequest>()
-    private val searched = CopyOnWriteArrayList<List<String>>()
+    private val searched = CopyOnWriteArrayList<List<EmbeddingInput>>()
 
     /** Without [Availability.READY], each request fails with the code that belongs to it. */
     @Volatile public var availability: Availability = Availability.READY
@@ -51,8 +52,8 @@ public class FakeNimbusClient : NimbusClient {
     /** Every request that your code sent, the oldest first. */
     public val requests: List<NimbusRequest> get() = sent.toList()
 
-    /** The texts of every [embed] call. */
-    public val embedded: List<List<String>> get() = searched.toList()
+    /** The inputs of every [embed] call. */
+    public val embedded: List<List<EmbeddingInput>> get() = searched.toList()
 
     @Volatile public var isClosed: Boolean = false
         private set
@@ -95,11 +96,11 @@ public class FakeNimbusClient : NimbusClient {
         }
     }
 
-    /** Equal texts get equal vectors, and other texts get other ones. The vectors say nothing about the meaning. */
-    override suspend fun embed(texts: List<String>, dimensions: Int, priority: Priority): Embeddings {
-        searched += texts
+    /** Equal inputs get equal vectors, and other inputs get other ones. The vectors say nothing about the meaning. */
+    override suspend fun embed(inputs: List<EmbeddingInput>, dimensions: Int, priority: Priority): Embeddings {
+        searched.add(inputs)
         (problem() ?: embeddingFailures.poll())?.let { throw NimbusException(it) }
-        return Embeddings(texts.map { vector(it, dimensions) }, "fake-embeddings", dimensions)
+        return Embeddings(inputs.map { vector(it, dimensions) }, "fake-embeddings", dimensions)
     }
 
     override fun close() { isClosed = true }
@@ -123,8 +124,8 @@ public class FakeNimbusClient : NimbusClient {
     private fun pieces(text: String, event: (String) -> NimbusEvent): Array<NimbusEvent> =
         if (text.isEmpty()) emptyArray() else text.chunked((text.length + 1) / 2).map(event).toTypedArray()
 
-    private fun vector(text: String, dimensions: Int): FloatArray {
-        val random = java.util.Random(text.hashCode().toLong())
+    private fun vector(input: EmbeddingInput, dimensions: Int): FloatArray {
+        val random = java.util.Random(input.hashCode().toLong())
         val numbers = FloatArray(dimensions) { random.nextGaussian().toFloat() }
         val length = sqrt(numbers.sumOf { (it * it).toDouble() }).toFloat()
         return FloatArray(dimensions) { numbers[it] / length }

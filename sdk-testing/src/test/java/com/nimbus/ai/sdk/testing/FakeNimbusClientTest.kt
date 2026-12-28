@@ -1,7 +1,9 @@
 package com.nimbus.ai.sdk.testing
 
 import com.nimbus.ai.api.NimbusErrorCode
+import com.nimbus.ai.sdk.Attachment
 import com.nimbus.ai.sdk.Availability
+import com.nimbus.ai.sdk.EmbeddingInput
 import com.nimbus.ai.sdk.FinishReason
 import com.nimbus.ai.sdk.NimbusEvent
 import com.nimbus.ai.sdk.NimbusException
@@ -63,7 +65,7 @@ class FakeNimbusClientTest {
             nimbus.availability = state
             val code = (events().single() as NimbusEvent.Failed).error.code
             assertEquals(code, runCatching { nimbus.status() }.exceptionOrNull().let { (it as NimbusException).error.code })
-            assertEquals(code, runCatching { nimbus.embed(listOf("a")) }.exceptionOrNull().let { (it as NimbusException).error.code })
+            assertEquals(code, runCatching { nimbus.embed(listOf(EmbeddingInput("a"))) }.exceptionOrNull().let { (it as NimbusException).error.code })
         }
     }
 
@@ -75,8 +77,8 @@ class FakeNimbusClientTest {
         assertEquals(2, nimbus.requests.size)
     }
 
-    @Test fun `equal texts have equal vectors of length one`() = runBlocking {
-        val vectors = nimbus.embed(listOf("a", "a", "b"), 128).vectors
+    @Test fun `equal inputs have equal vectors of length one`() = runBlocking {
+        val vectors = nimbus.embed(listOf("a", "a", "b").map { EmbeddingInput(it, listOf(Attachment.image(byteArrayOf(1)))) }, 128).vectors
         assertArrayEquals(vectors[0], vectors[1], 0f)
         assertTrue(vectors[0].indices.sumOf { (vectors[0][it] * vectors[2][it]).toDouble() } < 0.5)
         assertEquals(1.0, vectors[2].sumOf { (it * it).toDouble() }, 1e-3)

@@ -140,7 +140,7 @@ internal fun permissionText(permission: String): String = when (permission) {
     NimbusPermission.CHAT -> "Send text to the model and read its answers"
     NimbusPermission.IMAGES -> "Send pictures to the model"
     NimbusPermission.AUDIO -> "Send sound to the model"
-    NimbusPermission.EMBEDDINGS -> "Turn text into numbers for search"
+    NimbusPermission.EMBEDDINGS -> "Turn what it sends into numbers for search"
     else -> permission
 }
 

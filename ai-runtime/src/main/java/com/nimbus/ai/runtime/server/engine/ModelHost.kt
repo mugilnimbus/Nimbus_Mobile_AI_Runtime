@@ -11,7 +11,7 @@ import com.nimbus.ai.runtime.InstalledModel
 import com.nimbus.ai.runtime.control.EngineState
 import com.nimbus.ai.runtime.inputs
 import com.nimbus.ai.runtime.isEmbedding
-import com.nimbus.ai.runtime.isRetiredPack
+import com.nimbus.ai.runtime.isRetired
 import com.nimbus.ai.runtime.servingModel
 import com.nimbus.ai.runtime.server.control.RuntimeModelStore
 import com.nimbus.ai.runtime.server.control.SettingsStore
@@ -147,7 +147,7 @@ internal class ModelHost(
     suspend fun load(id: String) = use.withLock {
         idleWatch?.cancel()
         try {
-            val model = models.installed().firstOrNull { it.id == id && !it.isEmbedding && !it.isRetiredPack }
+            val model = models.installed().firstOrNull { it.id == id && !it.isEmbedding && !it.isRetired }
                 ?: throw ServerFailure(NimbusErrorCode.NO_MODEL, "That model is not installed")
             val nothing = ServerRequest(instructions = null, turns = listOf(ServerTurn.User("")))
             load(engineRequest(nothing, model), null)

@@ -12,7 +12,7 @@ import com.nimbus.ai.runtime.automaticDefault
 import com.nimbus.ai.runtime.downloadBecomesDefault
 import com.nimbus.ai.runtime.isCompatibleRuntimeModelName
 import com.nimbus.ai.runtime.isEmbedding
-import com.nimbus.ai.runtime.isRetiredPack
+import com.nimbus.ai.runtime.isRetired
 import com.nimbus.ai.runtime.publicModels
 import com.nimbus.ai.runtime.readableSize
 import com.nimbus.ai.runtime.shouldRetryModelVerification
@@ -76,7 +76,7 @@ class RuntimeModelStore(private val context: Context) {
     fun activate(id: String): InstalledModel {
         val model = installed().firstOrNull { it.id == id } ?: error("That model is no longer installed")
         require(!model.isEmbedding) { "${model.name} makes embeddings for apps; it cannot be the chat model" }
-        require(!model.isRetiredPack) { "${model.name} is not used any more; it cannot be the chat model" }
+        require(!model.isRetired) { "${model.name} is not used any more; it cannot be the chat model" }
         preferences.edit().putString("active_id", id).apply()
         return model
     }
@@ -183,7 +183,7 @@ class RuntimeModelStore(private val context: Context) {
 
     fun delete(id: String): Boolean {
         val model = installed().firstOrNull { it.id == id } ?: return false
-        if (model.isRetiredPack) File(directory, RETIRED_PACK_DRAFT).delete()
+        if (model.accelerates != null) File(directory, RETIRED_PACK_DRAFT).delete()
         val deleted = !fileFor(model).exists() || fileFor(model).delete()
         if (deleted) {
             // The engine's prepared data for this file. It has 136 MB for Gemma 4 E4B on the GPU and 2.4 GB on the CPU.

@@ -31,8 +31,8 @@ internal data class ServerRequest(
 /** One chat of one app. Two apps with the same [key] have two chats. */
 internal data class ChatOwner(val uid: Int, val key: String)
 
-/** Texts to turn into vectors, checked against the contract. */
-internal data class EmbeddingRequest(val texts: List<String>, val dimensions: Int, val timeoutMs: Long = 240_000, val background: Boolean = false)
+/** Inputs to turn into one vector each, checked against the contract. */
+internal data class EmbeddingRequest(val inputs: List<ServerTurn.User>, val dimensions: Int, val timeoutMs: Long = 240_000, val background: Boolean = false)
 
 internal sealed interface ServerTurn {
     data class User(val text: String, val media: List<Media> = emptyList()) : ServerTurn

@@ -2,6 +2,7 @@ package com.nimbus.ai.sample
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -16,6 +17,7 @@ import androidx.activity.ComponentActivity
 import com.nimbus.ai.sdk.AccessRequest
 import com.nimbus.ai.sdk.Attachment
 import com.nimbus.ai.sdk.Availability
+import com.nimbus.ai.sdk.EmbeddingInput
 import com.nimbus.ai.sdk.NimbusAccessContract
 import com.nimbus.ai.sdk.NimbusClient
 import com.nimbus.ai.sdk.NimbusEvent
@@ -26,6 +28,7 @@ import com.nimbus.ai.sdk.Permission
 import com.nimbus.ai.sdk.Priority
 import com.nimbus.ai.sdk.Tool
 import com.nimbus.ai.sdk.Turn
+import com.nimbus.ai.sdk.video
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -149,9 +152,7 @@ class SampleActivity : ComponentActivity() {
         if (intent.getBooleanExtra("new", false)) conversation = emptyList()
         // Answers every open tool call at once.
         intent.getStringExtra("result")?.let { result -> conversation += conversation.takeLastWhile { it is Turn.ToolCall }.map { Turn.ToolResult((it as Turn.ToolCall).callId, result) } }
-        val files = intent.getStringExtra("files")?.split(",").orEmpty().map { name ->
-            File(filesDir, name).readBytes().let { if (name.endsWith(".wav")) Attachment.audio(it) else Attachment.image(it) }
-        }
+        val files = intent.getStringExtra("files")?.split(",").orEmpty().map(::attachment)
         val tokens = intent.getIntExtra("tokens", 1_024)
         val timeout = intent.getIntExtra("timeout", 240_000).toLong()
         val tools = if (intent.getBooleanExtra("tool", false)) listOf(Tool("find_entry", "Finds an expense by its amount",
@@ -171,7 +172,7 @@ class SampleActivity : ComponentActivity() {
     private fun sendTogether(names: List<String>) = names.forEach { name ->
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             if (name.startsWith("vectors")) {
-                val result = runCatching { nimbus.embed(List(64) { "Text $it of $name" }) }
+                val result = runCatching { nimbus.embed(List(64) { EmbeddingInput("Text $it of $name") }) }
                 log("together", "$name ${result.fold({ "completed" }, { it.message })}")
             } else nimbus.respond(NimbusRequest(listOf(Turn.User("Write 60 words about the sea.")), maxOutputTokens = 100, temperature = 0.0,
                 priority = if (name.startsWith("background")) Priority.BACKGROUND else Priority.INTERACTIVE)).collect { event ->
@@ -221,15 +222,33 @@ class SampleActivity : ComponentActivity() {
         val results = JSONArray()
         for (index in 0 until jobs.length()) {
             val job = jobs.getJSONObject(index)
-            val texts = job.getJSONArray("texts").let { list -> List(list.length()) { list.getString(it) } }
             val vectors = JSONArray()
             val started = SystemClock.elapsedRealtime()
-            texts.chunked(64).forEach { part -> nimbus.embed(part, job.getInt("size")).vectors.forEach { vector -> vectors.put(JSONArray(vector.map { it.toDouble() })) } }
-            results.put(JSONObject().put("name", job.getString("name")).put("ms", SystemClock.elapsedRealtime() - started).put("vectors", vectors))
+            val error = try {
+                val inputs = job.getJSONArray("inputs").let { list -> List(list.length()) { input(list.getJSONObject(it)) } }
+                inputs.chunked(job.optInt("each", if (inputs.any { it.attachments.isNotEmpty() }) 1 else 64)).forEach { part ->
+                    nimbus.embed(part, job.getInt("size")).vectors.forEach { vector -> vectors.put(JSONArray(vector.map { it.toDouble() })) }
+                }
+                null
+            } catch (refused: NimbusException) {
+                refused.error.toString()
+            }
+            results.put(JSONObject().put("name", job.getString("name")).put("ms", SystemClock.elapsedRealtime() - started).put("vectors", vectors).put("error", error))
             output.text = "${index + 1} of ${jobs.length()}"
         }
         File(filesDir, "vectors.json").writeText(results.toString())
+        log("embed", "completed: ${results.length()}")
     }.let { }
+
+    /** A job names its text, its files, or one video. */
+    private suspend fun input(item: JSONObject): EmbeddingInput {
+        val text = item.optString("text")
+        item.optString("video").ifEmpty { null }?.let { return EmbeddingInput.video(this, Uri.fromFile(File(filesDir, it)), text) }
+        val files = item.optJSONArray("files") ?: JSONArray()
+        return EmbeddingInput(text, List(files.length()) { attachment(files.getString(it)) })
+    }
+
+    private fun attachment(name: String) = File(filesDir, name).readBytes().let { if (name.endsWith(".wav")) Attachment.audio(it) else Attachment.image(it) }
 
     /** The last text differs from the first only in its last word. */
     private fun makeVectors(count: Int, words: Int, dimensions: Int): Unit = scope.launch {
@@ -237,7 +256,7 @@ class SampleActivity : ComponentActivity() {
         val started = SystemClock.elapsedRealtime()
         try {
             val first = texts.firstOrNull() ?: "search"
-            val result = nimbus.embed(texts + "$first elephant", dimensions)
+            val result = nimbus.embed((texts + "$first elephant").map { EmbeddingInput(it) }, dimensions)
             val vectors = result.vectors
             fun likeness(a: FloatArray, b: FloatArray) = a.indices.sumOf { (a[it] * b[it]).toDouble() }
             log("vectors", "${SystemClock.elapsedRealtime() - started} ms ${vectors.size} of ${vectors.first().size} numbers, ${result.embeddingModelId}, " +

@@ -186,12 +186,12 @@ window.ARCH_MODEL = {
               branches: { 'checksum matches': 'server.control.files (store)', otherwise: 'screen.show (ui)' } },
             { id: 'files', kind: 'store', name: 'Model files', keeps: 'model_file', does: 'Keeps the installed models.' }
           ] },
-        { id: 'embed', kind: 'group', layer: 'platform', name: 'Embeddings', headline: 'EmbeddingGemma 2 on the CPU',
-          does: 'Turns texts into vectors.',
+        { id: 'embed', kind: 'group', layer: 'platform', name: 'Embeddings', headline: 'EmbeddingGemma 2',
+          does: 'Turns texts, pictures and sound into vectors.',
           children: [
             { id: 'lane', kind: 'queue', name: 'Embedding lane', capacity: 8, when_full: 'refuse with BUSY', does: 'Holds embedding requests. The apps take turns, one request at a time.',
-              choice: 'A lane of its own', why: 'It runs on the CPU in about 56 ms, so a search must not wait for a long answer on the GPU.', rejected: ['The answer queue: a search could wait 30 s'] },
-            { id: 'vectors', kind: 'step', name: 'Make vectors', in: 'accepted_request', out: 'reply', does: 'Returns one vector for each text, in order.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/embed/EmbeddingHost.kt' }
+              choice: 'A lane of its own', why: 'A text takes about 64 ms on the CPU, so a search must not wait for a long answer on the GPU.', rejected: ['The answer queue: a search could wait 30 s'] },
+            { id: 'vectors', kind: 'step', name: 'Make vectors', in: 'accepted_request', out: 'reply', does: 'Returns one vector for each input, in order.', rules: ['Text and sound on the CPU, pictures on the GPU', 'At most 8 pictures and 2,048 tokens in one input'], code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/embed/EmbeddingHost.kt' }
           ] },
         { id: 'pictures', kind: 'group', layer: 'platform', name: 'Picture decoder', headline: 'A locked process of its own',
           does: 'Opens pictures from other apps in a process that has no permissions, no files and no network.',
@@ -199,7 +199,7 @@ window.ARCH_MODEL = {
           children: [
             { id: 'picture', kind: 'step', name: 'Decode picture', in: 'accepted_request', out: 'raw_picture', does: 'Checks the size, decodes the picture and makes it smaller.', rules: ['At most 10 s for each picture'], code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/pictures/PictureService.kt' },
             { id: 'usable', kind: 'decision', name: 'Usable?', test: 'the decoder returned pixels of the promised size', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/pictures/PictureReader.kt',
-              branches: { 'picture usable': 'server.queue.waiting', otherwise: 'server.gate.finish (error)' } }
+              branches: { 'picture for a chat': 'server.queue.waiting', 'picture for a search': 'server.embed.lane', otherwise: 'server.gate.finish (error)' } }
           ] }
       ] },
 
@@ -290,6 +290,7 @@ window.ARCH_MODEL = {
     { id: 'no_server', name: 'The server is false or cannot start', type: 'call', critical: true, requirements: ['US-005', 'US-009'], paths: [
       'sdk.link.genuine -> sdk.requests.report -> app', 'sdk.link.connect -> sdk.requests.report -> app', 'sdk.requests.order -> sdk.requests.report -> app' ] },
     { id: 'picture', name: 'An app sends a picture', type: 'call', critical: true, requirements: ['US-008'], paths: ['server.gate.limits -> server.pictures.picture -> server.pictures.usable -> server.queue.waiting -> server.queue.pick -> server.queue.recheck -> server.queue.mark -> server.lifecycle.cool -> server.lifecycle.loaded -> server.conversation.clean -> server.conversation.same -> server.conversation.room -> server.engine.size -> server.engine.answer -> server.engine.whole -> server.gate.finish -> sdk.requests.order -> sdk.requests.deliver -> app'] },
+    { id: 'picture_search', name: 'An app adds a picture to its search', type: 'call', requirements: ['US-013'], paths: ['server.gate.limits -> server.pictures.picture -> server.pictures.usable -> server.embed.lane -> server.embed.vectors -> server.gate.finish -> sdk.requests.order -> sdk.requests.deliver -> app'] },
     { id: 'silent', name: 'No ending arrives', type: 'timer', critical: true, requirements: ['US-009'], paths: ['sdk.link.deadline -> sdk.requests.report -> app'] },
     { id: 'server_dies', name: 'The server dies during a request', type: 'signal', critical: true, requirements: ['US-007', 'US-009', 'NFR-008', 'NFR-010'], paths: [
       'sdk.link.died -> sdk.link.retry -> sdk.link.genuine -> sdk.link.connect -> sdk.link.send -> server.gate.identify', 'sdk.link.retry -> sdk.requests.report -> app' ].map((p) => p.endsWith('identify') ? p + ' -> server.gate.allowed -> server.queue.room -> server.gate.limits -> server.queue.waiting -> server.queue.pick -> server.queue.recheck -> server.queue.mark -> server.lifecycle.cool -> server.lifecycle.loaded -> server.lifecycle.clear -> server.lifecycle.fits -> server.engine.start.ready -> server.engine.start.load -> server.engine.start.started -> server.engine.start.purpose -> server.conversation.clean -> server.conversation.same -> server.conversation.shorten -> server.engine.rebuild -> server.engine.size -> server.engine.answer -> server.engine.whole -> server.gate.finish -> sdk.requests.order -> sdk.requests.deliver -> app' : p) },

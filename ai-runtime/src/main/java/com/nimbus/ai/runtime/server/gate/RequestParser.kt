@@ -27,7 +27,7 @@ internal object RequestParser {
 
     /** @param files how many attachments came with the request. */
     fun parse(text: String, files: Int = 0): ServerRequest = checked(text) { read(it, files) }
-    fun parseEmbeddings(text: String): EmbeddingRequest = checked(text, ::readEmbeddings)
+    fun parseEmbeddings(text: String, files: Int = 0): EmbeddingRequest = checked(text) { readEmbeddings(it, files) }
 
     private fun <T> checked(text: String, read: (JSONObject) -> T): T = try {
         if (nesting(text) > MAX_NESTING) invalid("The JSON has more than $MAX_NESTING levels")
@@ -56,27 +56,32 @@ internal object RequestParser {
     private val mediaTypes = mapOf("input_image" to MediaKind.IMAGE, "input_audio" to MediaKind.AUDIO)
     private const val NOBODY = -1
     private const val MAX_NESTING = 64
-    private const val MAX_TEXTS = 64
+    private const val MAX_INPUTS = 64
+    /** The time and the memory grow much faster than the number of pictures in one vector. */
+    private const val MAX_PICTURES = 8
     private const val MAX_TEXT_CHARACTERS = 8_000
 
     private fun JSONObject.allow(known: Set<String>) {
         keys().asSequence().firstOrNull { it !in known }?.let { unsupported("Unknown field: ${it.take(64)}") }
     }
 
-    private fun readEmbeddings(json: JSONObject): EmbeddingRequest {
+    private fun readEmbeddings(json: JSONObject, files: Int): EmbeddingRequest {
         json.allow(embeddingFields)
         val input = json.optJSONArray("input") ?: invalid("input must be a list")
         if (input.length() == 0) invalid("input is empty")
-        if (input.length() > MAX_TEXTS) tooLarge("input has more than $MAX_TEXTS texts")
-        val texts = (0 until input.length()).map { index ->
-            val text = input.opt(index) as? String ?: invalid("Each item of input must be text")
-            if (text.isBlank()) invalid("Text $index is empty")
-            if (text.length > MAX_TEXT_CHARACTERS) tooLarge("Text $index has more than $MAX_TEXT_CHARACTERS characters")
-            text
+        if (input.length() > MAX_INPUTS) tooLarge("input has more than $MAX_INPUTS items")
+        val inputs = input.objects("input").mapIndexed { index, item ->
+            item.allow(setOf("content"))
+            val one = ServerTurn.User(content(item, "input_text"), media(item))
+            if (one.text.isBlank() && one.media.isEmpty()) invalid("Input $index is empty")
+            if (one.text.length > MAX_TEXT_CHARACTERS) tooLarge("Input $index has more than $MAX_TEXT_CHARACTERS characters")
+            if (one.media.count { it.kind == MediaKind.IMAGE } > MAX_PICTURES) tooLarge("Input $index has more than $MAX_PICTURES pictures")
+            one
         }
+        checkFiles(inputs, files)
         val size = json.whole("dimensions", 768, 1..768).toInt()
         if (size !in dimensions) invalid("dimensions must be ${dimensions.joinToString()}")
-        return EmbeddingRequest(texts, size, timeout(json), background(json))
+        return EmbeddingRequest(inputs, size, timeout(json), background(json))
     }
 
     private fun timeout(json: JSONObject) = checkedTimeout(json.whole("timeout_ms", 240_000, 0..Int.MAX_VALUE))

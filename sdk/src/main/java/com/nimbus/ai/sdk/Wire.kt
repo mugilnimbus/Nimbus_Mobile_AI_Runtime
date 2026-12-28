@@ -30,8 +30,12 @@ internal object Wire {
         put("timeout_ms", request.timeoutMs)
     }.toString()
 
-    fun embeddingRequest(texts: List<String>, dimensions: Int, priority: Priority, timeoutMs: Long): String = JSONObject().put("input", JSONArray(texts))
-        .put("dimensions", dimensions).put("priority", priority.name.lowercase()).put("timeout_ms", timeoutMs).toString()
+    /** The attachments of all inputs, in order, go with it. */
+    fun embeddingRequest(inputs: List<EmbeddingInput>, dimensions: Int, priority: Priority, timeoutMs: Long): String {
+        var file = 0
+        return JSONObject().put("input", JSONArray(inputs.map { JSONObject().put("content", content("input_text", it.text, files(it.attachments) { file++ })) }))
+            .put("dimensions", dimensions).put("priority", priority.name.lowercase()).put("timeout_ms", timeoutMs).toString()
+    }
 
     fun vector(json: JSONObject): FloatArray {
         val numbers = ByteBuffer.wrap(Base64.getDecoder().decode(json.getString("vector"))).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
@@ -42,14 +46,17 @@ internal object Wire {
     fun attachments(request: NimbusRequest): List<Attachment> = request.conversation.filterIsInstance<Turn.User>().flatMap { it.attachments }
 
     private fun item(turn: Turn, nextFile: () -> Int): JSONObject = when (turn) {
-        is Turn.User -> message("user", "input_text", turn.text, turn.attachments.map { JSONObject().put("type", it.type).put("file", nextFile()) })
+        is Turn.User -> message("user", "input_text", turn.text, files(turn.attachments, nextFile))
         is Turn.Assistant -> message("assistant", "output_text", turn.text)
         is Turn.ToolCall -> JSONObject().put("type", "function_call").put("call_id", turn.callId).put("name", turn.name).put("arguments", turn.arguments)
         is Turn.ToolResult -> JSONObject().put("type", "function_call_output").put("call_id", turn.callId).put("output", turn.output)
     }
 
     private fun message(role: String, type: String, text: String, files: List<JSONObject> = emptyList()) = JSONObject().put("type", "message").put("role", role)
-        .put("content", JSONArray(files + JSONObject().put("type", type).put("text", text)))
+        .put("content", content(type, text, files))
+
+    private fun files(attachments: List<Attachment>, nextFile: () -> Int) = attachments.map { JSONObject().put("type", it.type).put("file", nextFile()) }
+    private fun content(type: String, text: String, files: List<JSONObject>) = JSONArray(files + JSONObject().put("type", type).put("text", text))
 
     /** Null for an event type that this SDK does not know. */
     fun event(json: JSONObject): NimbusEvent? = when (json.optString("type")) {

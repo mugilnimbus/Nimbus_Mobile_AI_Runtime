@@ -37,7 +37,7 @@ Nimbus AI is a private LLM server for Android. It runs one model on the phone's 
 | US-010 | As a phone owner, I want one app not to block the others, so that every allowed app gets an answer | Must | 2.0 beta |
 | US-011 | As a phone owner, I want to change settings and models at any time, so that an open app never locks me out | Must | 2.0 beta |
 | US-012 | As an app developer, I want an integration guide, a sample and a test double, so that I can build without the Nimbus AI source | Must | 2.0 beta |
-| US-013 | As an app developer, I want text embeddings, so that my app can search on the phone | Should | 2.0 beta |
+| US-013 | As an app developer, I want vectors of texts, pictures, sounds and videos, so that my app can search on the phone | Should | 2.0 beta |
 | US-014 | As a phone owner, I want to try the model inside Nimbus AI, so that I can check it before I allow an app | Should | 2.0 beta |
 | US-015 | As a phone owner, I want an app that I allowed in 1.x to stay allowed, so that I am not asked again | Should | 2.0 beta |
 | US-016 | As an app developer, I want to count tokens before I send, so that I can fit the context | Could | Later |
@@ -98,6 +98,11 @@ Nimbus AI is a private LLM server for Android. It runs one model on the phone's 
 | AC-012.1 | US-012 | A new Android project and only the published files | A developer follows the guide | The project gets a streamed answer |
 | AC-012.2 | US-012 | The SDK's test double | A client runs unit tests without a phone | It can produce every ending and every error code |
 | AC-013.1 | US-013 | EmbeddingGemma 2 is installed | An app sends 64 texts | It gets 64 vectors in the same order |
+| AC-013.2 | US-013 | Three photos are in the index | An app searches with the name of one of them | That photo comes first |
+| AC-013.3 | US-013 | A recording of speech is in the index | An app searches with its words | The recording comes before the other sounds |
+| AC-013.4 | US-013 | A video with sound | An app sends it with the SDK | It gets one vector |
+| AC-013.5 | US-013 | An app has `EMBEDDINGS` but not `AUDIO` | It sends a sound | The request fails with `PERMISSION_MISSING` |
+| AC-013.6 | US-013 | An answer is running | An app sends a picture for its index | Both end correctly |
 | AC-014.1 | US-014 | The Try it screen | The person sends a message | The message goes through the same contract as an app's message |
 | AC-014.2 | US-014 | An answer was stopped or failed | The person sends the next message | The model still knows the messages on the screen, except the ones that AC-014.3 leaves out |
 | AC-014.3 | US-014 | A chat in Try it has no room for another answer | The person sends the next message | The answer comes. The model reads only the newest messages, and a line on the screen marks the ones that it no longer reads |
@@ -126,7 +131,7 @@ Method: battery off the charger, screen on at a fixed brightness, no other app i
 | NFR-012 | Security | Every call checks the caller's identity from Android, never from the request | 100% of methods |
 | NFR-013 | Privacy | Prompts, answers and attachments in logs, on disk after the request, or in backups. Method: send marked text and pictures, kill the server during a request, then search the logs and the app's folders | None |
 | NFR-014 | Privacy | One app can read, cancel or detect the content of another app's request | Never. No cache is shared between apps, and `conversation_key` counts only inside one app |
-| NFR-015 | Compatibility | A client built for API version 1 works with every 2.x server, and a newer SDK works with an older 2.x server | Contract tests pass in both directions |
+| NFR-015 | Compatibility | A client built for API version 2 works with every 2.x server, and a newer SDK works with an older 2.x server | Contract tests pass in both directions |
 | NFR-016 | Platform | Android version | 15 or later, arm64. Release tests cover the newest version |
 | NFR-017 | Size | Release APK | ≤ 45 MB |
 | NFR-018 | Data protection | Backup | None. Models can be downloaded again, and chats belong to the clients |

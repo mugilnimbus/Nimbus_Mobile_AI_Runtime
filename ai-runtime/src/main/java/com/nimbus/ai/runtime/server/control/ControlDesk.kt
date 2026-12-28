@@ -15,6 +15,7 @@ import com.nimbus.ai.runtime.publicModels
 import com.nimbus.ai.runtime.server.ServerCore
 import com.nimbus.ai.runtime.server.ServerFailure
 import com.nimbus.ai.runtime.server.engine.GpuCrashGuard
+import com.nimbus.ai.runtime.server.engine.SearchGpuCrashGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -134,7 +135,9 @@ internal class ControlDesk(private val context: Context, private val core: Serve
             ControlAction.SET_SETTING -> core.settings.set(command.getString("key"), command.get("value"))
             ControlAction.RETRY_GPU -> {
                 GpuCrashGuard(context).reset()
+                SearchGpuCrashGuard(context).reset()
                 core.model.unload("The GPU gets a new try")
+                core.embeddings.unload("The GPU gets a new try")
             }
             ControlAction.GRANT -> core.access.allow(AppGrant.of(command))
             ControlAction.REVOKE -> {

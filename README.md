@@ -19,7 +19,7 @@ It keeps one model on the graphics chip (GPU), gives each app its turn, and talk
 - Lets you decide which apps can use the model, and what each one can send.
 - Serves several apps: they take turns, and an app where you wait goes before background work.
 - Calls the tools of an app, and answers in a fixed JSON shape when the app needs it.
-- Makes text vectors for search, without waiting for a running answer.
+- Makes vectors of texts, pictures, sounds and videos for search, without waiting for a running answer.
 - Frees the memory after 5 idle minutes, or sooner when the phone needs it.
 - Has a chat of its own, so you can try the model first.
 

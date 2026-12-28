@@ -75,12 +75,12 @@ internal class BinderNimbusClient(context: Context, target: NimbusTarget) : Nimb
         failure?.let { emit(NimbusEvent.Failed(it)) }
     }.flowOn(Dispatchers.IO)
 
-    override suspend fun embed(texts: List<String>, dimensions: Int, priority: Priority): Embeddings = withContext(Dispatchers.IO) {
-        val body = Wire.embeddingRequest(texts, dimensions, priority, EMBED_TIMEOUT_MS).toByteArray()
-        val vectors = arrayOfNulls<FloatArray>(texts.size)
+    override suspend fun embed(inputs: List<EmbeddingInput>, dimensions: Int, priority: Priority): Embeddings = withContext(Dispatchers.IO) {
+        val body = Wire.embeddingRequest(inputs, dimensions, priority, EMBED_TIMEOUT_MS).toByteArray()
+        val vectors = arrayOfNulls<FloatArray>(inputs.size)
         var made: Embeddings? = null
         var refused: NimbusError? = null
-        val failure = exchange(listOf(body), EMBED_TIMEOUT_MS, { id, pipes, callback -> embed(id, pipes.first(), callback) }) { json ->
+        val failure = exchange(listOf(body) + inputs.flatMap { it.attachments }.map { it.bytes }, EMBED_TIMEOUT_MS, { id, pipes, callback -> embed(id, pipes.first(), pipes.drop(1).toTypedArray(), callback) }) { json ->
             when (json.optString("type")) {
                 NimbusEventType.EMBEDDING -> Seen.RESULT.also { vectors[json.getInt("index")] = Wire.vector(json) }
                 NimbusEventType.COMPLETED -> Seen.END.also { made = Embeddings(vectors.filterNotNull(), json.getString("embeddingModelId"), json.getInt("dimensions")) }
@@ -89,7 +89,7 @@ internal class BinderNimbusClient(context: Context, target: NimbusTarget) : Nimb
                 else -> Seen.PROGRESS
             }
         }
-        made?.takeIf { it.vectors.size == texts.size }
+        made?.takeIf { it.vectors.size == inputs.size }
             ?: throw NimbusException(failure ?: refused ?: sdkError(NimbusErrorCode.INTERNAL, "Nimbus AI did not return every vector"))
     }
 

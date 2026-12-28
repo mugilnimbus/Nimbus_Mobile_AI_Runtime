@@ -10,6 +10,15 @@ Each version lists what was added, changed, fixed and removed.
 - **Settings → Advanced → Rolling context** turns it off for all apps. A client app cannot change it.
 - In the Chat tab, a line marks the messages that the model no longer reads.
 
+**Breaking for apps that use `embed`:** build with the SDK of this version. `apiVersion` is 2. The new SDK needs this version of Nimbus AI.
+
+- **Search in pictures, sounds and videos.** `embed` takes a list of `EmbeddingInput`: text, pictures, sound, or a mix. `EmbeddingInput.video` in the SDK makes one from a video. Before, it took only texts.
+- EmbeddingGemma 2 · Search (485 MB) replaces EmbeddingGemma 2 · Text search (165 MB). Download it in Models, then remove the old one. Vectors of texts stay the same.
+
+### Removed
+
+- `embed` for a list of strings.
+
 ## 2.0.0-beta.1
 
 **Breaking:** version 2.0 has one contract, over Binder, with an SDK. Apps that use HTTP or Binder protocol 3 must change first. See [docs/API.md](docs/API.md).

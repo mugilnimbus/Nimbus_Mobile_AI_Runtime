@@ -53,7 +53,7 @@ class WireTest {
     }
 
     @Test fun aRequestForVectorsHasTheFieldsOfTheContract() = assertEquals(
-        """{"dimensions":256,"input":["a","b"],"priority":"background","timeout_ms":9000}""",
-        JSONObject(Wire.embeddingRequest(listOf("a", "b"), 256, Priority.BACKGROUND, 9_000)).let { json -> json.keys().asSequence().sorted().joinToString(",", "{", "}") { "\"$it\":" + JSONObject.wrap(json[it]).let { v -> if (v is String) "\"$v\"" else v.toString() } } }
+        """{"dimensions":256,"input":[{"content":[{"text":"a","type":"input_text"}]},{"content":[{"text":"b","type":"input_text"}]}],"priority":"background","timeout_ms":9000}""",
+        JSONObject(Wire.embeddingRequest(listOf(EmbeddingInput("a"), EmbeddingInput("b")), 256, Priority.BACKGROUND, 9_000)).let { json -> json.keys().asSequence().sorted().joinToString(",", "{", "}") { "\"$it\":" + JSONObject.wrap(json[it]).let { v -> if (v is String) "\"$v\"" else v.toString() } } }
     )
 }

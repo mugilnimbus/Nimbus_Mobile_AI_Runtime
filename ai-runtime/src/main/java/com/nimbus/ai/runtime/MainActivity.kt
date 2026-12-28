@@ -344,15 +344,16 @@ private fun ModelCard(
                 when {
                     isLoaded -> StatusMark("Loaded · $backend", RuntimeGreen)
                     isDamaged -> StatusMark("File changed", RuntimeRed)
-                    model.isRetiredPack -> StatusMark("Not used", Aurora.colors.muted)
+                    model.isRetired -> StatusMark("Not used", Aurora.colors.muted)
                 }
                 if (isDefault) StatusMark("Default", MaterialTheme.colorScheme.primary)
             }
         }
         val role = when {
             isDamaged -> "This file is not the one that was installed, so Nimbus AI does not use it. Remove it, then download or import it again."
+            model.isRetired && model.isEmbedding -> "EmbeddingGemma 2 · Search replaces this model. Remove it to free ${readableSize(model.bytes)}."
+            model.isRetired -> "Nimbus AI does not use the NPU any more. Remove this pack to free ${readableSize(model.bytes)}."
             model.isEmbedding -> "Used by apps for search"
-            model.isRetiredPack -> "Nimbus AI does not use the NPU any more. Remove this pack to free ${readableSize(model.bytes)}."
             else -> null
         }
         role?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -372,7 +373,7 @@ private fun ModelCard(
             Text(
                 "This deletes the model file from this phone and frees ${readableSize(model.bytes)}. " +
                     (if (isDefault) "Another installed model becomes the default. " else "") +
-                    (if (model.isRetiredPack) "Your chat models stay." else "To use it again, you download it again.")
+                    (if (model.isRetired) "Your chat models stay." else "To use it again, you download it again.")
             )
         },
         confirmButton = {

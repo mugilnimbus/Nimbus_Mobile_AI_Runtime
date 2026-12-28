@@ -65,6 +65,9 @@ private const val SIGKILL = 9
 
 internal class GpuCrashGuard(context: Context) : BackendCrashGuard(context, "gpu")
 
+/** The pictures of the search model. Its own mark, because the chat model can use the GPU at the same moment. */
+internal class SearchGpuCrashGuard(context: Context) : BackendCrashGuard(context, "search_gpu")
+
 /** AUTO's backend order once a GPU crash on this phone is known. */
 internal fun gpuAllowedOrder(order: List<RuntimeBackend>, gpuCrashed: Boolean): List<RuntimeBackend> =
     if (gpuCrashed) order.filter { it != RuntimeBackend.GPU }.ifEmpty { listOf(RuntimeBackend.CPU) } else order

@@ -1,0 +1,31 @@
+{
+  "input": [
+    {
+      "content": [
+        {
+          "type": "input_text",
+          "text": "coffee"
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "input_image",
+          "file": 0
+        },
+        {
+          "type": "input_audio",
+          "file": 1
+        },
+        {
+          "type": "input_text",
+          "text": "train"
+        }
+      ]
+    }
+  ],
+  "dimensions": 256,
+  "priority": "background",
+  "timeout_ms": 9000
+}

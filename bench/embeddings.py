@@ -76,7 +76,7 @@ def adb(*args):
 
 
 def ask(jobs, seconds=240):
-    """Sends the jobs to the sample app: each one is a name, texts and a size. Returns the vectors and the times."""
+    """Sends the jobs to the sample app: each one is a name, inputs and a size. Returns the vectors, the times and the errors."""
     adb("shell", f"run-as {APP} rm -f files/vectors.json")
     # `adb exec-in` can cut a file at 64 KB, so it goes through a folder that both can read.
     file = HERE.parent / "var" / "embed.json"
@@ -90,6 +90,8 @@ def ask(jobs, seconds=240):
         out = subprocess.run(["adb", *(["-s", os.environ["ANDROID_SERIAL"]] if "ANDROID_SERIAL" in os.environ else []), "exec-out", f"run-as {APP} cat files/vectors.json"], capture_output=True).stdout
         if out.strip().endswith(b"]"):
             return {r["name"]: r for r in json.loads(out)}
+        if not adb("shell", f"pidof {APP} || true").strip():
+            sys.exit("The sample app stopped")
     sys.exit("The sample app gave no result")
 
 
@@ -123,11 +125,14 @@ def main():
         notes += group
     plain = {"questions": questions, "notes": notes}
     labelled = {"questions": [f"task: search result | query: {q}" for q in questions], "notes": [f"title: none | text: {n}" for n in notes]}
-    jobs = [{"name": "load", "texts": ["hello"], "size": 768}]
+    def job(name, texts, size=768):
+        return {"name": name, "inputs": [{"text": t} for t in texts], "size": size}
+
+    jobs = [job("load", ["hello"])]
     for name, texts in (("none", plain), ("labels", labelled)):
-        jobs += [{"name": f"{name}-{kind}", "texts": texts[kind], "size": 768} for kind in texts]
-    jobs += [{"name": f"cut-{size}", "texts": questions[:5], "size": size} for size in (256, 128)]
-    jobs += [{"name": f"length-{words}", "texts": [" ".join(f"word{(k * 7 + n) % 97}" for k in range(words)) for n in range(4)], "size": 768} for words in (10, 50, 200, 450)]
+        jobs += [job(f"{name}-{kind}", texts[kind]) for kind in texts]
+    jobs += [job(f"cut-{size}", questions[:5], size) for size in (256, 128)]
+    jobs += [job(f"length-{words}", [" ".join(f"word{(k * 7 + n) % 97}" for k in range(words)) for n in range(4)]) for words in (10, 50, 200, 450)]
     adb("shell", f"am force-stop {SERVER}")  # so the first text also loads the model
     got = ask(jobs)
     for size in (256, 128):

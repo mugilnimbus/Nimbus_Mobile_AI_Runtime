@@ -101,15 +101,22 @@ class RequestParserTest {
         assertEquals("brackets inside a text do not count", 1, parse(input = hi.replace("Hi", "[".repeat(500))).turns.size)
     }
 
-    @Test fun textsForVectorsAreChecked() {
-        fun embed(json: String) = RequestParser.parseEmbeddings(json)
-        assertEquals(EmbeddingRequest(listOf("a", "b"), 768), embed("""{"input":["a","b"]}"""))
-        assertEquals(EmbeddingRequest(listOf("a"), 256, 9_000, background = true), embed("""{"input":["a"],"dimensions":256,"timeout_ms":9000,"priority":"background"}"""))
-        listOf("""{"input":[]}""", """{"input":["a",7]}""", """{"input":["  "]}""", """{"input":"a"}""", """{"input":["a"],"dimensions":100}""")
+    @Test fun inputsForVectorsAreChecked() {
+        fun embed(json: String, files: Int = 0) = RequestParser.parseEmbeddings(json, files)
+        fun text(value: String) = """{"content":[{"type":"input_text","text":"$value"}]}"""
+        fun media(vararg files: Int, type: String = "input_image") = """{"content":[${files.joinToString { """{"type":"$type","file":$it}""" }}]}"""
+        assertEquals(EmbeddingRequest(listOf(ServerTurn.User("a"), ServerTurn.User("b")), 768), embed("""{"input":[${text("a")},${text("b")}]}"""))
+        assertEquals(EmbeddingRequest(listOf(ServerTurn.User("a")), 256, 9_000, background = true), embed("""{"input":[${text("a")}],"dimensions":256,"timeout_ms":9000,"priority":"background"}"""))
+        assertEquals("a picture needs no text", listOf(Media(MediaKind.IMAGE, 0)), embed("""{"input":[${media(0)}]}""", 1).inputs.single().media)
+        listOf("""{"input":[]}""", """{"input":["a"]}""", """{"input":[${text("  ")}]}""", """{"input":[{"content":[]}]}""", """{"input":"a"}""", """{"input":[${text("a")}],"dimensions":100}""")
             .forEach { assertEquals(it, "INVALID_REQUEST", code { embed(it) }) }
-        assertEquals("INPUT_TOO_LARGE", code { embed("""{"input":[${List(65) { "\"a\"" }.joinToString()}]}""") })
-        assertEquals("INPUT_TOO_LARGE", code { embed("""{"input":["${"x".repeat(8_001)}"]}""") })
-        assertEquals("UNSUPPORTED_OPTION", code { embed("""{"input":["a"],"model":"x"}""") })
+        assertEquals("a file that nobody names", "INVALID_REQUEST", code { embed("""{"input":[${text("a")}]}""", 1) })
+        assertEquals("a name without a file", "INVALID_REQUEST", code { embed("""{"input":[${media(1)}]}""", 1) })
+        assertEquals("INPUT_TOO_LARGE", code { embed("""{"input":[${List(65) { text("a") }.joinToString()}]}""") })
+        assertEquals("INPUT_TOO_LARGE", code { embed("""{"input":[${text("x".repeat(8_001))}]}""") })
+        assertEquals(8, embed("""{"input":[${media(*IntArray(8) { it })}]}""", 8).inputs.single().media.size)
+        assertEquals("INPUT_TOO_LARGE", code { embed("""{"input":[${media(*IntArray(9) { it })}]}""", 9) })
+        assertEquals("UNSUPPORTED_OPTION", code { embed("""{"input":[${text("a")}],"model":"x"}""") })
     }
 
     @Test fun thePriorityIsKnownToTheQueue() {

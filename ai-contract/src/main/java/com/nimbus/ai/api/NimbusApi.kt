@@ -2,7 +2,7 @@ package com.nimbus.ai.api
 
 /** Fixed names and numbers of the client contract: docs/API.md. */
 object NimbusApi {
-    const val VERSION = 1
+    const val VERSION = 2
     const val PACKAGE = "com.nimbus.ai.runtime"
     const val ACTION_SERVE = "com.nimbus.ai.action.SERVE"
     /** Wakes a frozen Nimbus AI: bind it if [ACTION_SERVE] does not connect in half a second. It gives no interface. */
@@ -23,6 +23,7 @@ object NimbusApi {
     const val MAX_REQUEST_BYTES = 1_048_576
     const val MAX_EVENT_CHARACTERS = 32_768
     const val MAX_ATTACHMENTS = 4
+    const val MAX_EMBEDDING_ATTACHMENTS = 16
 
     /** Events without an ack after which the server waits. */
     const val EVENT_WINDOW = 64

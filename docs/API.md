@@ -1,6 +1,6 @@
 # Client contract
 
-Nimbus AI API version 1 · from Nimbus AI 2.0.0-beta.1 · **Status: implemented, tested on one phone.** Names and limits can still change until the full 2.0. The 1.x APIs are described in the tag [`v1.3.0-beta.1`](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/blob/v1.3.0-beta.1/docs/AI_RUNTIME.md).
+Nimbus AI API version 2 · from Nimbus AI 2.0.0-beta.1 · **Status: implemented, tested on one phone.** Names and limits can still change until the full 2.0. The 1.x APIs are described in the tag [`v1.3.0-beta.1`](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/blob/v1.3.0-beta.1/docs/AI_RUNTIME.md).
 
 This page is for developers of any Android app that wants to use the model in Nimbus AI. Start with the [integration guide](INTEGRATION.md). The [requirements](REQUIREMENTS.md) say what must be true; this page says how a client uses it.
 
@@ -70,9 +70,11 @@ interface NimbusClient : AutoCloseable {
     suspend fun availability(): Availability
     suspend fun status(): NimbusStatus                 // throws NimbusException
     fun respond(request: NimbusRequest): Flow<NimbusEvent>  // never throws; ends with one final event
-    suspend fun embed(texts: List<String>, dimensions: Int = 768, priority: Priority = Priority.INTERACTIVE): Embeddings // throws NimbusException
+    suspend fun embed(inputs: List<EmbeddingInput>, dimensions: Int = 768, priority: Priority = Priority.INTERACTIVE): Embeddings // throws NimbusException
 }
 
+data class EmbeddingInput(val text: String = "", val attachments: List<Attachment> = emptyList())
+suspend fun EmbeddingInput.Companion.video(context: Context, video: Uri, text: String = ""): EmbeddingInput // throws NimbusException
 class Embeddings(val vectors: List<FloatArray>, val embeddingModelId: String, val dimensions: Int)
 
 data class NimbusRequest(
@@ -127,7 +129,7 @@ A debug build of your app can use Nimbus AI Dev: `NimbusClient(context, target =
 | `CHAT` | Text requests and tool calls |
 | `IMAGES` | Images in requests |
 | `AUDIO` | Audio in requests |
-| `EMBEDDINGS` | Text embeddings |
+| `EMBEDDINGS` | Vectors for search. Pictures and sound also need their own permission |
 
 - Access belongs to your package name and signing key. There are no tokens. An update with a key rotation that Android accepts keeps the access.
 - An app that shares its Android user ID with another package (`android:sharedUserId`) is refused with `UNSUPPORTED_CLIENT`.
@@ -193,7 +195,7 @@ The SDK builds this JSON. Its shape follows the OpenAI Responses API where possi
 | Limit | Value |
 |---|---|
 | Request JSON | 1,048,576 bytes of UTF-8 |
-| Attachments | 4 for each request, earlier turns included. 25 MB (26,214,400 bytes) for a picture, 6 MB for a sound |
+| Attachments | 4 for each request, earlier turns included, and 16 for [embeddings](#embeddings). 25 MB (26,214,400 bytes) for a picture, 6 MB for a sound |
 | Images | JPEG, PNG or WebP, at most 50 megapixels. Nimbus AI makes them smaller for the model |
 | Audio | WAV, 16-bit PCM, 1 or 2 channels, 8 to 48 kHz, at most 30 seconds |
 | Time to send the JSON and attachments | 10 seconds |
@@ -235,7 +237,7 @@ Otherwise Nimbus AI reads the whole conversation again. The answer is right in b
 
 ### Order of requests
 
-1. One answer runs at a time. The next request waits until it ends, and gets `queued` with its position. Embeddings have their own lane on the CPU, one request at a time.
+1. One answer runs at a time. The next request waits until it ends, and gets `queued` with its position. Embeddings have their own lane, one request at a time.
 2. Interactive requests go before background requests. A background request that has waited 60 seconds goes next.
 3. Inside one priority, the apps take turns.
 
@@ -338,7 +340,7 @@ If the server stops before any reasoning, text or tool call arrives, the SDK rec
 `nimbus.status()` needs access. It never loads the model.
 
 ```json
-{"apiVersion": 1, "appVersion": "2.0.0", "ready": true, "modelId": "gemma-4-e4b-it", "modelName": "Gemma 4 E4B",
+{"apiVersion": 2, "appVersion": "2.0.0", "ready": true, "modelId": "gemma-4-e4b-it", "modelName": "Gemma 4 E4B",
  "loaded": false, "inputs": ["text", "image", "audio"], "contextTokens": 8192, "embeddings": true,
  "granted": ["CHAT", "IMAGES"]}
 ```
@@ -347,24 +349,54 @@ If the server stops before any reasoning, text or tool call arrives, the SDK rec
 
 ## Embeddings
 
-`nimbus.embed(texts, dimensions, priority)` returns one normalized vector for each text, in order, with `embeddingModelId` and `dimensions`. Store both beside your vectors. Vectors of different models or sizes cannot be compared: if `embeddingModelId` changes, make the vectors again. Without an installed embedding model, the call fails with `NO_MODEL`. Use `Priority.BACKGROUND` when you build an index, so that it does not delay a search.
+An embedding is a list of numbers, a vector, that stands for the meaning of an input. `nimbus.embed(inputs, dimensions, priority)` returns one normalized vector for each input, in order. All vectors of one model fit together, so a text can find a picture, a sound or a video.
+
+```kotlin
+val photos = nimbus.embed(listOf(EmbeddingInput(attachments = listOf(Attachment.image(photo)))))
+val note = nimbus.embed(listOf(EmbeddingInput("title: none | text: The key is in the blue box.")))
+val video = nimbus.embed(listOf(EmbeddingInput.video(context, uri)))
+val question = nimbus.embed(listOf(EmbeddingInput("task: search result | query: a dog on the beach")))
+```
+
+| Input | How to send it |
+|---|---|
+| Text, code | `text` |
+| Picture | `Attachment.image` |
+| Sound | `Attachment.audio` |
+| Video | `EmbeddingInput.video` in the SDK. It takes a picture of each second, at most 8 spread over the video, and the first 30 seconds of the sound. Your app decodes the video. Without the SDK, send the pictures and the sound |
+| A mix | Text and attachments in one `EmbeddingInput`. They become one vector |
+
+Pictures also need the permission `IMAGES`, and sound needs `AUDIO`. A video needs both.
+
+Store `embeddingModelId` and `dimensions` beside your vectors. Vectors of different models or sizes cannot be compared: if `embeddingModelId` changes, make the vectors again. Without the search model, the call fails with `NO_MODEL`. Use `Priority.BACKGROUND` when you build an index, so that it does not delay a search.
 
 | Limit | Value |
 |---|---|
-| Texts for each request | 64 |
-| Length of a text | 8,000 characters and 2,048 tokens. A longer text fails with `INPUT_TOO_LARGE`. If the tokens are too many, `requiredTokens` holds the exact count |
+| Inputs for each request | 64 |
+| Attachments for each request | 16, and at most 8 pictures in one input. The formats and sizes are those of [a chat request](#request) |
+| Length of an input | 8,000 characters and 2,048 tokens. A longer input fails with `INPUT_TOO_LARGE`. If the tokens are too many, `requiredTokens` holds the exact count |
+| Tokens | About 140 for a picture and 25 for a second of sound |
 | `dimensions` | 128, 256, 512, 768. Default 768 |
 
-Nimbus AI sends each text to the model as it is. The model finds more with a label in front of the text. Use the same labels for the whole index:
+Nimbus AI sends each text to the model as it is. The model finds more with a label in front of the text. Use the same labels for the whole index. Pictures and sounds need no label:
 
 | Text | Label |
 |---|---|
-| A question | `task: search result \| query: {question}` |
+| A question, also for pictures, sounds and videos | `task: search result \| query: {question}` |
 | A note or document | `title: {title} \| text: {content}`. Without a title: `title: none \| text: {content}` |
 | A question about code | `task: code retrieval \| query: {question}` |
 | Texts to compare with each other | `task: sentence similarity \| query: {content}`, for all of them |
 
-In the [search test](../bench/results/2.0.0-beta.1-embeddings.md), the right note was in the first five for 46 of 50 questions with labels, and for 43 of 50 without.
+| Search | Right one in the first five |
+|---|---|
+| [Notes](../bench/results/2.0.0-beta.1-embeddings.md) | 46 of 50 with labels, 43 of 50 without |
+| [Photos from their name](../bench/results/embeddinggemma-2-740m.md) | 93 of 100 |
+| Speech from five of its words | 71 of 73 |
+| Python functions from their description | 129 of 136 |
+| Everyday sounds from their name, such as rain | 46 of 100 |
+
+- A search for everyday sounds is often wrong. Speech works well.
+- Send up to 16 photos in one request. A photo then takes about 0.4 s on the reference phone, and 0.8 s alone. A video takes about 8 to 14 s.
 
 ## Test your app
 
@@ -388,14 +420,14 @@ package com.nimbus.ai.api;
 
 interface INimbusService {
     /** Works before access is granted: apiVersion, appVersion and the caller's access. */
-    String getInfo();
-    String getStatus();
+    String getInfo() = 1;
+    String getStatus() = 2;
     /** request is UTF-8 JSON, read to its end. */
-    void respond(String requestId, in ParcelFileDescriptor request, in ParcelFileDescriptor[] files, INimbusCallback callback);
-    void embed(String requestId, in ParcelFileDescriptor request, INimbusCallback callback);
-    void cancel(String requestId);
+    void respond(String requestId, in ParcelFileDescriptor request, in ParcelFileDescriptor[] files, INimbusCallback callback) = 3;
+    void cancel(String requestId) = 5;
     /** The client has handled every event up to sequence. */
-    oneway void ack(String requestId, int sequence);
+    oneway void ack(String requestId, int sequence) = 6;
+    void embed(String requestId, in ParcelFileDescriptor request, in ParcelFileDescriptor[] files, INimbusCallback callback) = 7;
 }
 
 oneway interface INimbusCallback {
@@ -404,7 +436,14 @@ oneway interface INimbusCallback {
 }
 ```
 
-`getInfo()` returns `{"apiVersion": 1, "appVersion": "2.0.0", "access": true, "granted": ["CHAT"]}`. `getStatus()` returns the object in [Status](#status), or `{"error": {"code": "ACCESS_REQUIRED"}}`.
+Keep the numbers. Number 4 is not used any more.
+
+| `apiVersion` | Nimbus AI |
+|---|---|
+| 1 | 2.0.0-beta.1. `embed` took only texts |
+| 2 | This version |
+
+`getInfo()` returns `{"apiVersion": 2, "appVersion": "2.0.0", "access": true, "granted": ["CHAT"]}`. `getStatus()` returns the object in [Status](#status), or `{"error": {"code": "ACCESS_REQUIRED"}}`.
 
 1. Add the package to your manifest. Without it, Android hides Nimbus AI from your app.
 
@@ -438,10 +477,12 @@ To use Nimbus AI Dev in a debug build, write `com.nimbus.ai.runtime.dev` as the 
 The request of `embed`:
 
 ```json
-{"input": ["first text", "second text"], "dimensions": 768, "priority": "background", "timeout_ms": 120000}
+{"input": [{"content": [{"type": "input_text", "text": "first text"}]},
+           {"content": [{"type": "input_image", "file": 0}, {"type": "input_audio", "file": 1}]}],
+ "dimensions": 768, "priority": "background", "timeout_ms": 120000}
 ```
 
-Only `input` is required. The defaults are those of the SDK, and `priority` and `timeout_ms` work as in `respond`. Each vector arrives as an `embedding` event with `index` and `vector`, which is little-endian float32 data in Base64. The `completed` event then holds `embeddingModelId` and `dimensions`.
+Only `input` is required. `file` is the position in `files`, as in a chat request. The defaults are those of the SDK, and `priority` and `timeout_ms` work as in `respond`. Each vector arrives as an `embedding` event with `index` and `vector`, which is little-endian float32 data in Base64. The `completed` event then holds `embeddingModelId` and `dimensions`.
 
 ## Compatibility
 

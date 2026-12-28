@@ -38,7 +38,17 @@ public class Attachment private constructor(internal val type: String, internal 
         public fun audio(wav: ByteArray): Attachment = Attachment("input_audio", wav)
     }
 
+    override fun equals(other: Any?): Boolean = other is Attachment && other.type == type && other.bytes.contentEquals(bytes)
+    override fun hashCode(): Int = 31 * type.hashCode() + bytes.contentHashCode()
     override fun toString(): String = "$type, ${bytes.size} bytes"
+}
+
+/**
+ * What becomes one vector: a text, pictures, a sound, or all of them together. Send code as text.
+ * [EmbeddingInput.Companion.video] makes one from a video.
+ */
+public data class EmbeddingInput(val text: String = "", val attachments: List<Attachment> = emptyList()) {
+    public companion object
 }
 
 /** A function of your app that the model may ask for. [parametersJson] is a JSON schema. */

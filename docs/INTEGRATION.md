@@ -225,7 +225,43 @@ suspend fun readReceipt(nimbus: NimbusClient, photo: ByteArray): JSONObject? {
 - An answer that ends with `STOP` always fits the schema. Its values can still be wrong, so show them to the person.
 - Allow `null` for each value that can be missing. If you do not, the model must invent one. Also check a zero: the model can write 0 for a missing number.
 
-## 6. Handle errors
+## 6. Search in notes, photos and videos
+
+A vector is a list of numbers that stands for the meaning of an input. Your app makes one for each item, stores it, and compares it with the vector of the question.
+
+<!-- file: app/src/main/java/com/example/guide/Search.kt -->
+```kotlin
+package com.example.guide
+
+import android.content.Context
+import android.net.Uri
+import com.nimbus.ai.sdk.*
+
+/** The person must have allowed EMBEDDINGS, IMAGES and AUDIO. Keep the vectors in your own storage. */
+class Search(private val nimbus: NimbusClient) {
+    private val index = mutableMapOf<String, FloatArray>()
+
+    suspend fun addNote(id: String, note: String) = add(id, EmbeddingInput("title: none | text: $note"))
+    suspend fun addPhoto(id: String, photo: ByteArray) = add(id, EmbeddingInput(attachments = listOf(Attachment.image(photo))))
+    suspend fun addVideo(id: String, context: Context, video: Uri) = add(id, EmbeddingInput.video(context, video))
+
+    private suspend fun add(id: String, input: EmbeddingInput) {
+        index[id] = nimbus.embed(listOf(input), priority = Priority.BACKGROUND).vectors.single()
+    }
+
+    /** The five best items, the best one first. */
+    suspend fun find(question: String): List<String> {
+        val asked = nimbus.embed(listOf(EmbeddingInput("task: search result | query: $question"))).vectors.single()
+        return index.entries.sortedByDescending { (_, item) -> asked.indices.sumOf { (asked[it] * item[it]).toDouble() } }.take(5).map { it.key }
+    }
+}
+```
+
+- The words `task:` and `title:` are labels for the model. [API.md](API.md#embeddings) lists them, and the limits.
+- There is always a best item, also if nothing fits. Show the results as suggestions.
+- Store `embeddingModelId` beside the vectors. If it changes, make them again.
+
+## 7. Handle errors
 
 | Error | Show or do |
 |---|---|
@@ -237,7 +273,7 @@ suspend fun readReceipt(nimbus: NimbusClient, photo: ByteArray): JSONObject? {
 
 The SDK already repeats a request once if Nimbus AI stopped before the first word. Do not add an automatic loop of your own.
 
-## 7. Test without a phone
+## 8. Test without a phone
 
 <!-- file: app/src/test/java/com/example/guide/AssistantTest.kt -->
 ```kotlin
@@ -271,7 +307,7 @@ class AssistantTest {
 }
 ```
 
-## 8. Test on a phone
+## 9. Test on a phone
 
 1. Install the released Nimbus AI, or [Nimbus AI Dev](DEVELOPMENT.md#test-a-client-app-against-the-dev-app) beside it.
 2. Walk through the cases in [Test your app](API.md#test-your-app).

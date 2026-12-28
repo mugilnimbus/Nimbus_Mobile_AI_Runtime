@@ -33,7 +33,7 @@ Picture process: pictures (isolated, only while a request has a picture)
 | `lifecycle` | Platform | Load, idle timer, memory watch, heat, foreground notification | Be changed by a client |
 | `control` | Platform | The control interface, the settings record, model files: catalog, download, checksum, import, deletion | Be reached by another app |
 | `pictures` | Platform | Decoding of pictures in an isolated process | Have a permission, a file or a network |
-| `embed` | Platform | EmbeddingGemma 2 on the CPU | Use the answer lane |
+| `embed` | Platform | EmbeddingGemma 2: text and sound on the CPU, pictures on the GPU | Use the answer lane |
 | `sdk` | Public | Connect, signature check, events, one retry | Depend on the app's code |
 
 ## Rules
@@ -51,7 +51,8 @@ Picture process: pictures (isolated, only while a request has a picture)
 - Nimbus AI's own user ID needs no grant, so Try it works. All other limits apply to it.
 - The client sends its pictures again with each request, so the server keeps none.
 - An idle model also leaves memory when available memory falls by 1 GB, because `lowMemory` comes too late on HyperOS.
-- Embeddings have their own lane on the CPU, so a search does not wait for an answer on the GPU.
+- Embeddings have their own lane, so a search does not wait for an answer.
+- The search model loads its parts for pictures and sound only when a request needs them. They stay until the model leaves memory.
 - One function ends a request. It sends the final event and starts the idle timer again.
 - The server process ends 1 s after the last app and the screen have left, if no model is loaded and no download runs. The next request starts it again.
 - A model file is checked against its checksum again if its size or its time changed.
@@ -171,6 +172,7 @@ Android's download manager reports a finished download to a receiver in the serv
 | [0008](adr/0008-isolated-picture-decoder.md) | Pictures are decoded in an isolated process |
 | [0009](adr/0009-wake-a-frozen-app.md) | The SDK wakes a frozen Nimbus AI |
 | [0010](adr/0010-rolling-context.md) | A chat that is too long goes on without its oldest turns |
+| [0011](adr/0011-one-model-for-every-search.md) | One search model for text, pictures, sound and video |
 
 The threats and their controls are in [SECURITY.md](SECURITY.md).
 

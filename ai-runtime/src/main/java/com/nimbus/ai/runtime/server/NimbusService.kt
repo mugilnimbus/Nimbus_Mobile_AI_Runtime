@@ -96,9 +96,9 @@ class NimbusService : Service() {
             ownIdentity { accept(uid, Lane.ANSWERS, requestId, request, files, callback) }
         }
 
-        override fun embed(requestId: String?, request: ParcelFileDescriptor?, callback: INimbusCallback?) {
+        override fun embed(requestId: String?, request: ParcelFileDescriptor?, files: Array<out ParcelFileDescriptor>?, callback: INimbusCallback?) {
             val uid = Binder.getCallingUid()
-            ownIdentity { accept(uid, Lane.EMBEDDINGS, requestId, request, null, callback) }
+            ownIdentity { accept(uid, Lane.EMBEDDINGS, requestId, request, files, callback) }
         }
 
         override fun cancel(requestId: String?) {
@@ -124,7 +124,8 @@ class NimbusService : Service() {
             val caller = access.caller(uid)
             access.require(caller, permission(lane))
             core.crashes.requireNotPaused(caller)
-            if (parts.size > NimbusApi.MAX_ATTACHMENTS) throw ServerFailure(NimbusErrorCode.INPUT_TOO_LARGE, "A request can have at most ${NimbusApi.MAX_ATTACHMENTS} attachments")
+            val most = if (lane == Lane.EMBEDDINGS) NimbusApi.MAX_EMBEDDING_ATTACHMENTS else NimbusApi.MAX_ATTACHMENTS
+            if (parts.size > most) throw ServerFailure(NimbusErrorCode.INPUT_TOO_LARGE, "This request can have at most $most attachments")
             // The place is taken before the first byte is read, so a refused request costs no memory.
             val accepted = Ticket(caller, requestId, events, lane)
             val died = IBinder.DeathRecipient { queue.stop(accepted) { it.abandon() } }
@@ -159,8 +160,15 @@ class NimbusService : Service() {
             val text = RequestReader.read(source, arrived + RequestReader.READ_TIME_MS)
             hold(ticket, text.length * 2L)
             val work = when (ticket.lane) {
-                Lane.ANSWERS -> AnswerWork(model, withMedia(ticket, RequestParser.parse(text, files.size), files))
-                Lane.EMBEDDINGS -> EmbeddingWork(core.embeddings, RequestParser.parseEmbeddings(text))
+                Lane.ANSWERS -> RequestParser.parse(text, files.size).let { asked ->
+                    val media = readMedia(ticket, asked.turns.filterIsInstance<ServerTurn.User>(), files)
+                    // The request cannot say who sent it, so the owner of its chat comes from Android.
+                    AnswerWork(model, asked.copy(turns = asked.turns.map { if (it is ServerTurn.User) it.with(media) else it }, chat = asked.chat?.copy(uid = ticket.caller.uid)))
+                }
+                Lane.EMBEDDINGS -> RequestParser.parseEmbeddings(text, files.size).let { asked ->
+                    val media = readMedia(ticket, asked.inputs, files)
+                    EmbeddingWork(core.embeddings, asked.copy(inputs = asked.inputs.map { it.with(media) }))
+                }
             }
             queue.submit(ticket, work, SystemClock.elapsedRealtime() - arrived)
         } catch (failure: ServerFailure) {
@@ -177,9 +185,9 @@ class NimbusService : Service() {
         if (!queue.holds(ticket) { ticket.heldBytes += bytes }) core.held.give(bytes)
     }
 
-    /** The request with the content of its attachments, and with the real owner of its chat. */
-    private suspend fun withMedia(ticket: Ticket, request: ServerRequest, files: List<ParcelFileDescriptor>): ServerRequest {
-        val parts = request.turns.filterIsInstance<ServerTurn.User>().flatMap { it.media }
+    /** The content of the attachments of [messages], by their position. */
+    private suspend fun readMedia(ticket: Ticket, messages: List<ServerTurn.User>, files: List<ParcelFileDescriptor>): Map<Int, MediaData> {
+        val parts = messages.flatMap { it.media }
         val pictures = parts.filter { it.kind == MediaKind.IMAGE }
         val sounds = parts.filter { it.kind == MediaKind.AUDIO }
         if (pictures.isNotEmpty()) access.require(ticket.caller, NimbusPermission.IMAGES)
@@ -194,11 +202,10 @@ class NimbusService : Service() {
             hold(ticket, bytes.size.toLong())
             read[pictures[index].file] = MediaData(bytes)
         }
-        return request.copy(
-            turns = request.turns.map { turn -> if (turn is ServerTurn.User) turn.copy(media = turn.media.map { it.copy(data = read[it.file]) }) else turn },
-            chat = request.chat?.copy(uid = ticket.caller.uid)
-        )
+        return read
     }
+
+    private fun ServerTurn.User.with(read: Map<Int, MediaData>) = copy(media = media.map { it.copy(data = read[it.file]) })
 
     private inline fun <T> ownIdentity(action: () -> T): T {
         val token = Binder.clearCallingIdentity()

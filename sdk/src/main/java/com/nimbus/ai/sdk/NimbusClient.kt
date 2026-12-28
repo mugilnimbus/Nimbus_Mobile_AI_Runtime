@@ -20,11 +20,12 @@ public interface NimbusClient : AutoCloseable {
     public fun respond(request: NimbusRequest): Flow<NimbusEvent>
 
     /**
-     * Turns texts into vectors for search, in the same order. Throws a [NimbusException] if it cannot.
+     * Turns each input into one vector for search, in the same order. Throws a [NimbusException] if it cannot.
+     * A text can find a picture, a sound or a video, because all vectors of one model fit together.
      * @param dimensions 128, 256, 512 or 768.
      * @param priority [Priority.BACKGROUND] for an index, so that it does not delay a search.
      */
-    public suspend fun embed(texts: List<String>, dimensions: Int = 768, priority: Priority = Priority.INTERACTIVE): Embeddings
+    public suspend fun embed(inputs: List<EmbeddingInput>, dimensions: Int = 768, priority: Priority = Priority.INTERACTIVE): Embeddings
 }
 
 /** @param target the released Nimbus AI, or [NimbusTarget.dev] in a debug build. */

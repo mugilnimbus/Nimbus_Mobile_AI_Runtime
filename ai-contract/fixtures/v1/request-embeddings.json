@@ -1,9 +1,0 @@
-{
-  "input": [
-    "coffee",
-    "train"
-  ],
-  "dimensions": 256,
-  "priority": "background",
-  "timeout_ms": 9000
-}

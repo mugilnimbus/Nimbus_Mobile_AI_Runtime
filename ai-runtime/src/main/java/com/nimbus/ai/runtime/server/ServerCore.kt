@@ -55,9 +55,9 @@ internal class ServerCore private constructor(context: Context) {
     val settings = SettingsStore(context)
     val models = RuntimeModelStore(context)
     val model = ModelHost(context, scope, models, settings)
-    val embeddings = EmbeddingHost(context, models) { loaded, unload -> model.watch(loaded, { false }, unload) }
+    val embeddings = EmbeddingHost(context, models, settings) { loaded, unload -> model.watch(loaded, { false }, unload) }
     val queue = RequestQueue(scope, RequestGate(access, crashes))
-    val foreground = Foreground(context, { model.loaded || embeddings.loaded }) { unload("Android can freeze Nimbus AI now") }
+    val foreground = Foreground(context, { model.loaded || embeddings.isLoaded }) { unload("Android can freeze Nimbus AI now") }
     private val stored = context.getSharedPreferences("recent_requests", Context.MODE_PRIVATE)
     val recent = RecentRequests(stored.getString("list", null)) { stored.edit().putString("list", it).apply() }
     val held = HeldData()
@@ -102,7 +102,7 @@ internal class ServerCore private constructor(context: Context) {
     /** Without an app, a screen, a model and a download, the process would only hold memory. The next request starts it again. */
     private fun endIfUnused() {
         val open = queue.open()
-        if (services > 0 || model.loaded || embeddings.loaded || control.busy || open.running != null || open.waiting.isNotEmpty()) return
+        if (services > 0 || model.loaded || embeddings.isLoaded || control.busy || open.running != null || open.waiting.isNotEmpty()) return
         Log.i("NimbusServer", "The server ends: nobody uses it")
         Process.killProcess(Process.myPid())
     }
