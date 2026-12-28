@@ -1,6 +1,6 @@
 # Requirements
 
-Nimbus AI · 2.0 baseline · **Status: approved. Implemented in 2.0.0-beta.1**
+Nimbus AI · 2.0 baseline · **Status: approved. Implemented in 2.0.0-beta.2**
 
 Nimbus AI is a private LLM server for Android. It runs one model on the phone's GPU and answers apps that the person allows. Apps connect through Binder, Android's built-in channel between apps. The client contract is in [API.md](API.md).
 

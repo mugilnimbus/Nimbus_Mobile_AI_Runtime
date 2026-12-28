@@ -2,7 +2,7 @@
 
 Each version lists what was added, changed, fixed and removed.
 
-## Unreleased
+## 2.0.0-beta.2
 
 ### Changed
 

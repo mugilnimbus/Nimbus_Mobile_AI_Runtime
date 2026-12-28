@@ -12,8 +12,8 @@ android {
         applicationId = "com.nimbus.ai.runtime"
         minSdk = 35
         targetSdk = 35
-        versionCode = 35
-        versionName = "2.0.0-beta.1"
+        versionCode = 36
+        versionName = "2.0.0-beta.2"
         // No phone with Android 15 needs another processor type, and the models run only on this one.
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

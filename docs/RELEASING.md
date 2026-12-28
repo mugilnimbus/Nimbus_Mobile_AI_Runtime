@@ -37,7 +37,7 @@ A beta comes before each release. The release has the code of the last beta that
 
 1. Compare the checksum of the published APK, and install it over the previous version.
 2. Check that the models, the allowed apps and the settings are still there.
-3. Ask one question in Chat, and one through a client app.
+3. Ask one question in Try it, and one through a client app.
 
 ## The signing key
 

@@ -5,7 +5,7 @@ Build an Android app that uses the model in Nimbus AI. This page goes from an em
 | You need | Version |
 |---|---|
 | Android Studio project with Kotlin | Kotlin 2.2 or later, `minSdk` 27 or later |
-| Nimbus AI on a phone with Android 15 or later | 2.0.0-beta.1 or later, with a model |
+| Nimbus AI on a phone with Android 15 or later | 2.0.0-beta.2 or later, with a model |
 
 ## 1. Add the SDK
 
@@ -13,7 +13,7 @@ Build an Android app that uses the model in Nimbus AI. This page goes from an em
 2. Compare the checksum.
 
    ```bash
-   sha256sum -c nimbus-ai-sdk-2.0.0-beta.1.zip.sha256
+   sha256sum -c nimbus-ai-sdk-2.0.0-beta.2.zip.sha256
    ```
 
 3. Unpack it into the folder `nimbus-sdk` of your project.
@@ -35,8 +35,8 @@ Build an Android app that uses the model in Nimbus AI. This page goes from an em
    <!-- file: app/build.gradle.kts -->
    ```kotlin
    dependencies {
-       implementation("com.nimbus.mobile:nimbus-ai-sdk:2.0.0-beta.1")
-       testImplementation("com.nimbus.mobile:nimbus-ai-sdk-testing:2.0.0-beta.1")
+       implementation("com.nimbus.mobile:nimbus-ai-sdk:2.0.0-beta.2")
+       testImplementation("com.nimbus.mobile:nimbus-ai-sdk-testing:2.0.0-beta.2")
    }
    ```
 

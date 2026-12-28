@@ -1,6 +1,6 @@
 # Client contract
 
-Nimbus AI API version 2 · from Nimbus AI 2.0.0-beta.1 · **Status: implemented, tested on one phone.** Names and limits can still change until the full 2.0. The 1.x APIs are described in the tag [`v1.3.0-beta.1`](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/blob/v1.3.0-beta.1/docs/AI_RUNTIME.md).
+Nimbus AI API version 2 · from Nimbus AI 2.0.0-beta.2 · **Status: implemented, tested on one phone.** Names and limits can still change until the full 2.0. The 1.x APIs are described in the tag [`v1.3.0-beta.1`](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/blob/v1.3.0-beta.1/docs/AI_RUNTIME.md).
 
 This page is for developers of any Android app that wants to use the model in Nimbus AI. Start with the [integration guide](INTEGRATION.md). The [requirements](REQUIREMENTS.md) say what must be true; this page says how a client uses it.
 
@@ -441,7 +441,7 @@ Keep the numbers. Number 4 is not used any more.
 | `apiVersion` | Nimbus AI |
 |---|---|
 | 1 | 2.0.0-beta.1. `embed` took only texts |
-| 2 | This version |
+| 2 | From 2.0.0-beta.2 |
 
 `getInfo()` returns `{"apiVersion": 2, "appVersion": "2.0.0", "access": true, "granted": ["CHAT"]}`. `getStatus()` returns the object in [Status](#status), or `{"error": {"code": "ACCESS_REQUIRED"}}`.
 

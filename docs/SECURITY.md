@@ -1,6 +1,6 @@
 # Security
 
-Nimbus AI · 2.0 · **Status: implemented in 2.0.0-beta.1.** Risk tier 3, because Nimbus AI handles private data of other apps.
+Nimbus AI · 2.0 · **Status: implemented in 2.0.0-beta.2.** Risk tier 3, because Nimbus AI handles private data of other apps.
 
 To report a security problem, use **Report a vulnerability** on the Security tab of the repository. Do not open a public issue.
 
