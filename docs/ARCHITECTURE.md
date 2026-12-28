@@ -1,6 +1,6 @@
 # Architecture
 
-Nimbus AI · 2.0 · **Status: implemented in 2.0.0-beta.2.**
+Nimbus AI · 2.0 · **Status: implemented in 2.0.0-beta.3.**
 
 It answers the [requirements](REQUIREMENTS.md) and serves the [client contract](API.md). The [architecture model](architecture/README.md) draws each part and each path of a request: open `docs/architecture/index.html` in a browser.
 
@@ -194,7 +194,7 @@ The threats and their controls are in [SECURITY.md](SECURITY.md).
 | Contract tests | The server and the SDK read the same [example files](../ai-contract/fixtures/README.md) of each API version, so neither can break the other | On each change, without a phone |
 | Phone tests | Processes, Binder, memory, unload, kills, two apps at once | Nimbus AI Dev and the sample client, before each beta |
 | Quality set | Recall, tool calls, schema replies, pictures | On the phone, before each beta |
-| Battery | NFR-001 and NFR-003 | On the phone, before 2.0 |
+| Battery | NFR-001 and NFR-003 | On the phone, before 2.0. Last result: [2.0.0-beta.3](../bench/results/2.0.0-beta.3-energy.md) |
 
 ## Evidence
 
@@ -204,5 +204,5 @@ The threats and their controls are in [SECURITY.md](SECURITY.md).
 | [chat-rebuild](../spikes/chat-rebuild/README.md) | Passed | — |
 | [server-process](../spikes/server-process/README.md) | Passed, 10 of 10 crashes | — |
 | [control-marks](../spikes/control-marks/README.md) | Failed: marks in client text become control tokens. Breaking them up works, 11 of 11 | — |
-| [gpu-budget](../spikes/gpu-budget/README.md) | E4B failed the first targets, which were made for a smaller model. It has its own in NFR-003, NFR-006 and NFR-007 | E4B: a 10-minute run, the idle current, and more than one cold start |
+| [gpu-budget](../spikes/gpu-budget/README.md) | E4B failed the first targets, which were made for a smaller model. It has its own in NFR-003, NFR-006 and NFR-007 | E4B: a full 10-minute run, and more than one cold start |
 | [context-limit](../spikes/context-limit/README.md) | Passed | Pictures, a live chat that becomes too long, 8K of context |

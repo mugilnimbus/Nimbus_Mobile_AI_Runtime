@@ -2,6 +2,16 @@
 
 Each version lists what was added, changed, fixed and removed.
 
+## 2.0.0-beta.3
+
+Client apps need no change. `apiVersion` stays 2.
+
+### Changed
+
+- The code has one owner for each rule, and one package for each component. This prevents errors from two copies of a rule.
+- The search model checks the free memory for 1.5 seconds before it refuses with `NOT_ENOUGH_MEMORY`. The chat model already did this.
+- **Chat length** shows 4.3 GB for 4K, not 4.4 GB. The measured value is 4.35 GB.
+
 ## 2.0.0-beta.2
 
 ### Changed
