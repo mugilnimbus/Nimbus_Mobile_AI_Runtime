@@ -1,6 +1,6 @@
 package com.nimbus.ai.runtime.server.engine
 
-import com.nimbus.ai.runtime.server.Answer
+import com.nimbus.ai.runtime.server.requests.Answer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

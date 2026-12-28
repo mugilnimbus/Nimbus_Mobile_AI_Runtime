@@ -1,9 +1,9 @@
 package com.nimbus.ai.runtime.control
 
-import com.nimbus.ai.runtime.DownloadState
-import com.nimbus.ai.runtime.InstalledModel
-import com.nimbus.ai.runtime.ModelCapability
-import com.nimbus.ai.runtime.RuntimeBackend
+import com.nimbus.ai.runtime.models.DownloadState
+import com.nimbus.ai.runtime.models.InstalledModel
+import com.nimbus.ai.runtime.models.ModelCapability
+import com.nimbus.ai.runtime.models.RuntimeBackend
 import com.nimbus.ai.runtime.server.control.RecentRequests
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -28,7 +28,7 @@ class ServerStateTest {
             running = OpenRequest("app.one", 1_790_000_000_000), waiting = listOf(OpenRequest("app.two", 2)),
             recent = listOf(RecentRequest("app.one", 3, 4, "stop", 57, 14, 71, 900.5, 21.25), RecentRequest("app.two", 5, 6, "TIMEOUT")),
             settings = ServerSettings(4_096, 0, RuntimeBackend.CPU, false, false, "Be brief \"please\""),
-            damaged = setOf("b"), apps = listOf(AppGrant("app.one", 10_123, "ab", setOf("CHAT", "IMAGES"))), gpuBlocked = true, problem = Problem(3, "BUSY", "Wait")
+            damaged = setOf("b"), apps = listOf(AppGrant("app.one", 10_123, "ab", setOf("CHAT", "IMAGES"))), gpuBlocked = true, contextMemory = mapOf(4_096 to 4_350_000_000L, 8_192 to 5_380_000_000L), problem = Problem(3, "BUSY", "Wait")
         )
         assertEquals(state, sent(state))
     }

@@ -1,7 +1,7 @@
 package com.nimbus.ai.runtime.server.conversation
 
-import com.nimbus.ai.runtime.server.ServerRequest
-import com.nimbus.ai.runtime.server.ServerTurn
+import com.nimbus.ai.runtime.server.requests.ServerRequest
+import com.nimbus.ai.runtime.server.requests.ServerTurn
 
 /**
  * The first turn that the model reads when a chat is too long for the context. The turns before it are left out.

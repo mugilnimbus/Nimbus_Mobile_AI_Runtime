@@ -41,6 +41,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nimbus.ai.runtime.control.ServerSettings
+import com.nimbus.ai.runtime.models.InstalledModel
+import com.nimbus.ai.runtime.models.ModelCapability
+import com.nimbus.ai.runtime.models.isEmbedding
+import com.nimbus.ai.runtime.models.isRetired
+import com.nimbus.ai.runtime.models.publicModels
+import com.nimbus.ai.runtime.models.readableSize
+import com.nimbus.ai.runtime.models.shortName
 import kotlinx.coroutines.delay
 
 /** Home answers one question: is Nimbus AI well, and what does it do now? The controls that a person needs most are here too. */

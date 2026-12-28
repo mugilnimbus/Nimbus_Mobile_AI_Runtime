@@ -10,8 +10,8 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
 import com.nimbus.ai.runtime.pictures.IPictureDecoder
-import com.nimbus.ai.runtime.server.gate.PipeReader
-import com.nimbus.ai.runtime.server.gate.RequestReader
+import com.nimbus.ai.runtime.server.wire.PipeReader
+import com.nimbus.ai.runtime.server.wire.RequestReader
 import java.io.DataOutputStream
 import java.nio.ByteBuffer
 

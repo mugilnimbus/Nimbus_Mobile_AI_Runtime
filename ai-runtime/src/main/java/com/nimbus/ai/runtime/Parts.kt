@@ -70,7 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.nimbus.ai.api.NimbusPermission
 import com.nimbus.ai.runtime.control.RecentRequest
-import com.nimbus.ai.runtime.server.gate.EventStream
+import com.nimbus.ai.runtime.models.ModelCapability
 
 /* The parts that every screen uses. */
 
@@ -269,15 +269,15 @@ internal fun QuietButton(text: String, icon: ImageVector, modifier: Modifier = M
 /** The things that a model reads: a small row of icons, or large with names. */
 internal enum class Input(val icon: ImageVector, val label: String) { TEXT(LineIcons.Text, "Text"), PICTURES(LineIcons.Image, "Pictures"), SOUND(LineIcons.Sound, "Sound") }
 
-internal fun inputs(capabilities: Set<ModelCapability>): List<Input> = listOfNotNull(Input.TEXT, Input.PICTURES.takeIf { ModelCapability.VISION in capabilities }, Input.SOUND.takeIf { ModelCapability.AUDIO in capabilities })
+internal fun inputKinds(capabilities: Set<ModelCapability>): List<Input> = listOfNotNull(Input.TEXT, Input.PICTURES.takeIf { ModelCapability.VISION in capabilities }, Input.SOUND.takeIf { ModelCapability.AUDIO in capabilities })
 
 @Composable
-internal fun InputIcons(capabilities: Set<ModelCapability>) = inputs(capabilities).let { shown ->
+internal fun InputIcons(capabilities: Set<ModelCapability>) = inputKinds(capabilities).let { shown ->
     Row(Modifier.clearAndSetSemantics { contentDescription = "Reads " + shown.joinToString { it.label.lowercase() } }, horizontalArrangement = Arrangement.spacedBy(10.dp)) { shown.forEach { LineIcon(it.icon, null, 17.dp) } }
 }
 
 @Composable
-internal fun InputTiles(capabilities: Set<ModelCapability>) = Tiles(inputs(capabilities).map { it.icon to it.label })
+internal fun InputTiles(capabilities: Set<ModelCapability>) = Tiles(inputKinds(capabilities).map { it.icon to it.label })
 
 @Composable
 private fun Tiles(tiles: List<Pair<ImageVector, String>>) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -324,25 +324,25 @@ internal fun appName(context: Context, packageName: String): String = if (packag
 internal enum class Ended { GOOD, STOPPED, BAD }
 
 internal fun ended(ending: String): Ended = when (ending) {
-    "stop", "tool_calls", EventStream.EMBEDDED -> Ended.GOOD
-    "length", "cancelled", "app_left" -> Ended.STOPPED
+    "stop", "tool_calls", RecentRequest.EMBEDDED -> Ended.GOOD
+    "length", "cancelled", RecentRequest.APP_LEFT -> Ended.STOPPED
     else -> Ended.BAD
 }
 
 /** A finish reason or an error code, in words. */
 internal fun endingText(ending: String): String = when (ending) {
     "stop" -> "Answered"
-    EventStream.EMBEDDED -> "Search data made"
+    RecentRequest.EMBEDDED -> "Search data made"
     "length" -> "Cut off"
     "tool_calls" -> "Asked for a tool"
     "cancelled" -> "Stopped"
-    "app_left" -> "App closed"
+    RecentRequest.APP_LEFT -> "App closed"
     else -> ending.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase)
 }
 
 @Composable
 internal fun EndingIcon(ending: String) = when (ended(ending)) {
-    Ended.GOOD -> LineIcon(if (ending == EventStream.EMBEDDED) LineIcons.Search else LineIcons.Check, endingText(ending), 19.dp, Aurora.colors.good)
+    Ended.GOOD -> LineIcon(if (ending == RecentRequest.EMBEDDED) LineIcons.Search else LineIcons.Check, endingText(ending), 19.dp, Aurora.colors.good)
     Ended.STOPPED -> LineIcon(LineIcons.Stop, endingText(ending), 19.dp)
     Ended.BAD -> LineIcon(LineIcons.Alert, endingText(ending), 19.dp, Aurora.colors.bad)
 }

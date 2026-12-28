@@ -1,9 +1,9 @@
 package com.nimbus.ai.runtime
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /** Android's regular expressions refuse a closing brace that is not escaped. The Java of these tests accepts it, so only the phone would crash. */
 class AndroidRegexTest {

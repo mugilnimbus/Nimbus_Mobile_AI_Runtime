@@ -11,6 +11,9 @@ import com.nimbus.ai.api.NimbusErrorCode
 import com.nimbus.ai.runtime.control.ControlAction
 import com.nimbus.ai.runtime.control.ServerSettings
 import com.nimbus.ai.runtime.control.ServerState
+import com.nimbus.ai.runtime.models.CatalogModel
+import com.nimbus.ai.runtime.models.ChatMessage
+import com.nimbus.ai.runtime.models.InstalledModel
 import com.nimbus.ai.sdk.Attachment
 import com.nimbus.ai.sdk.FinishReason
 import com.nimbus.ai.sdk.NimbusClient
@@ -19,6 +22,8 @@ import com.nimbus.ai.sdk.NimbusEvent
 import com.nimbus.ai.sdk.NimbusRequest
 import com.nimbus.ai.sdk.NimbusTarget
 import com.nimbus.ai.sdk.Turn
+import java.io.ByteArrayOutputStream
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,8 +33,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.util.UUID
 
 internal data class RuntimeUiState(
     /** False until the server process has sent its first state. */

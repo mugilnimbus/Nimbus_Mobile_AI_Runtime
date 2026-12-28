@@ -17,6 +17,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.nimbus.ai.runtime.models.CatalogModel
+import com.nimbus.ai.runtime.models.InstalledModel
+import com.nimbus.ai.runtime.models.ModelCapability
+import com.nimbus.ai.runtime.models.RECOMMENDED_MODEL
+import com.nimbus.ai.runtime.models.isEmbedding
+import com.nimbus.ai.runtime.models.isRetired
+import com.nimbus.ai.runtime.models.modelListOrder
+import com.nimbus.ai.runtime.models.publicModels
+import com.nimbus.ai.runtime.models.readableSize
+import com.nimbus.ai.runtime.models.shortName
 
 /** Models answers: what is on this phone, how much room does it take, and what can I add? */
 @Composable

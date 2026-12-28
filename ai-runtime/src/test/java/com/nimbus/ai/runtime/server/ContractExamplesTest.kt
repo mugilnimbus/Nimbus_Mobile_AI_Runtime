@@ -1,13 +1,20 @@
 package com.nimbus.ai.runtime.server
 
-import com.nimbus.ai.runtime.server.gate.EventStream
-import com.nimbus.ai.runtime.server.gate.RequestParser
+import com.nimbus.ai.runtime.server.requests.Answer
+import com.nimbus.ai.runtime.server.requests.EmbeddingRequest
+import com.nimbus.ai.runtime.server.requests.Media
+import com.nimbus.ai.runtime.server.requests.MediaKind
+import com.nimbus.ai.runtime.server.requests.ServerFailure
+import com.nimbus.ai.runtime.server.requests.ServerTurn
+import com.nimbus.ai.runtime.server.requests.TokenUsage
+import com.nimbus.ai.runtime.server.wire.EventStream
+import com.nimbus.ai.runtime.server.wire.RequestParser
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /** NFR-015: this server and any client of API version 2 understand each other. The SDK's tests read the same files. */
 class ContractExamplesTest {

@@ -9,11 +9,11 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import com.nimbus.ai.runtime.control.CONTROL_SERVICE
 import com.nimbus.ai.runtime.control.EngineState
 import com.nimbus.ai.runtime.control.INimbusControl
 import com.nimbus.ai.runtime.control.INimbusStateCallback
 import com.nimbus.ai.runtime.control.ServerState
-import com.nimbus.ai.runtime.server.control.ControlService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,7 +50,7 @@ internal class ServerLink(private val context: Context) {
     fun open() {
         wanted = true
         if (bound) return
-        bound = context.bindService(Intent(context, ControlService::class.java), connection, Context.BIND_AUTO_CREATE)
+        bound = context.bindService(Intent(CONTROL_SERVICE).setPackage(context.packageName), connection, Context.BIND_AUTO_CREATE)
         if (!bound) connectAgain()
     }
 

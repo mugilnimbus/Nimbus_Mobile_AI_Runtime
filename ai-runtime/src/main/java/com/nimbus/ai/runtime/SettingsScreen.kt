@@ -4,7 +4,6 @@ import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.provider.Settings
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,16 +40,16 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.nimbus.ai.runtime.control.ServerSettings
+import com.nimbus.ai.runtime.models.RuntimeBackend
 
 private enum class Choice { IDLE, LENGTH, PROCESSOR, THEME, COLOUR, PRIVACY }
 
-/** The memory that Gemma 4 E4B takes on the GPU, in GB. Measured on the reference phone. */
-private val MEMORY = mapOf(4_096 to 4.4f, 8_192 to 5.4f, 16_384 to 8f)
 
 /** Settings: each row shows its value. A tap explains it and changes it. */
 @Composable
-internal fun SettingsScreen(settings: ServerSettings, update: (ServerSettings) -> Unit) {
+internal fun SettingsScreen(settings: ServerSettings, contextMemory: Map<Int, Long>, update: (ServerSettings) -> Unit) {
     val context = LocalContext.current
     val look = LocalAppearance.current
     var choice by rememberSaveable { mutableStateOf<Choice?>(null) }
@@ -98,9 +97,9 @@ internal fun SettingsScreen(settings: ServerSettings, update: (ServerSettings) -
             SheetTitle("Chat length", "How much of a chat the model can read at once. The bar shows how much of this phone's memory Gemma 4 E4B then takes.")
             val total = remember { ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem / (1024f * 1024f * 1024f) }
             ServerSettings.CONTEXT_CHOICES.forEach { tokens ->
-                val memory = MEMORY.getValue(tokens)
+                val memory = contextMemory[tokens]?.let { it / 1_000_000_000f }
                 Option(contextText(tokens), "About %,d words".format(tokens * 3 / 4 / 1_000 * 1_000) + if (tokens == ServerSettings().contextTokens) " · recommended" else "", settings.contextTokens == tokens,
-                    below = { ShareBar(listOf(memory / total to if (memory / total > .5f) Aurora.colors.bad else MaterialTheme.colorScheme.primary)) }, end = "%.1f GB".format(memory)) { update(settings.copy(contextTokens = tokens)); close() }
+                    below = memory?.let { { ShareBar(listOf(it / total to if (it / total > .5f) Aurora.colors.bad else MaterialTheme.colorScheme.primary)) } }, end = memory?.let { "%.1f GB".format(it) }) { update(settings.copy(contextTokens = tokens)); close() }
             }
         }
         Choice.PROCESSOR -> Sheet(close) {

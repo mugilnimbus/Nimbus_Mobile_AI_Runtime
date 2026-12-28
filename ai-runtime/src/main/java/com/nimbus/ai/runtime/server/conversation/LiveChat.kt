@@ -1,10 +1,10 @@
 package com.nimbus.ai.runtime.server.conversation
 
-import com.nimbus.ai.runtime.MiniJson
-import com.nimbus.ai.runtime.server.ChatOwner
-import com.nimbus.ai.runtime.server.ServerRequest
-import com.nimbus.ai.runtime.server.ServerTool
-import com.nimbus.ai.runtime.server.ServerTurn
+import com.nimbus.ai.runtime.server.requests.ChatOwner
+import com.nimbus.ai.runtime.server.requests.MiniJson
+import com.nimbus.ai.runtime.server.requests.ServerRequest
+import com.nimbus.ai.runtime.server.requests.ServerTool
+import com.nimbus.ai.runtime.server.requests.ServerTurn
 
 /**
  * What the one chat in the engine's memory holds. A request that continues it needs only its new turns, which is

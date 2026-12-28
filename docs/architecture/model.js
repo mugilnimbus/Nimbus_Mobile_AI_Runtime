@@ -79,11 +79,11 @@ window.ARCH_MODEL = {
       rejected: ['One process: an engine crash closes the screen too', 'Three processes: one more to keep alive, and the SDK already reconnects'],
       children: [
         { id: 'gate', kind: 'group', layer: 'core', public: true, name: 'Gate', headline: 'Who may ask, and one ending each',
-          does: 'Checks every caller and request, and sends every event back.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate',
+          does: 'Checks every caller and request, and sends every event back. Its code is in access and wire.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/wire',
           children: [
-            { id: 'records', kind: 'group', name: 'Records', does: 'Keeps who is allowed and which app was running at a crash.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/GrantStore.kt', children: [
+            { id: 'records', kind: 'group', name: 'Records', does: 'Keeps who is allowed and which app was running at a crash.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/access/GrantStore.kt', children: [
                 { id: 'grants', kind: 'store', name: 'Access grants', keeps: 'grant', does: 'Keeps the apps that the person allowed. Grants from 1.x are kept.' },
-                { id: 'marks', kind: 'store', name: 'Crash marks', keeps: 'crash_mark', does: 'Holds the running app and its recent crashes, on disk and without content.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/CrashMarks.kt', rules: ['Only a native crash counts, not an end by Android or by the person'] },
+                { id: 'marks', kind: 'store', name: 'Crash marks', keeps: 'crash_mark', does: 'Holds the running app and its recent crashes, on disk and without content.', code: 'ai-runtime/src/main/java/com/nimbus/ai/runtime/server/access/CrashMarks.kt', rules: ['Only a native crash counts, not an end by Android or by the person'] },
                 { id: 'write_grant', kind: 'step', name: 'Change grant', in: 'owner_command', out: 'grant', does: 'Adds or removes the access of one app.' }
             ] },
             { id: 'identify', kind: 'step', name: 'Identify caller', in: 'request', out: 'caller', does: 'Asks Android for the user id, package and key of the caller, on the thread of the call and before anything else.', rules: ['Nimbus AI itself needs no grant, so Try it works'] },

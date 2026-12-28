@@ -11,17 +11,24 @@ import android.content.pm.ServiceInfo
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import com.nimbus.ai.runtime.MainActivity
 import com.nimbus.ai.runtime.R
-import com.nimbus.ai.runtime.server.NimbusService
 
 /**
  * Keeps the process unfrozen while work runs or a model is in memory. HyperOS freezes a process some seconds after it
  * leaves the foreground, and a frozen process never gives the memory of its model back.
  *
  * It belongs to the process and not to the service, because Android can end the service and make a new one.
+ *
+ * @param service starts the service that calls [show].
+ * @param screen opens when the person taps the notification.
  */
-internal class Foreground(private val context: Context, private val modelLoaded: () -> Boolean, private val giveMemoryBack: () -> Unit) {
+internal class Foreground(
+    private val context: Context,
+    private val service: Intent,
+    private val screen: Intent,
+    private val modelLoaded: () -> Boolean,
+    private val giveMemoryBack: () -> Unit
+) {
     private val handler = Handler(Looper.getMainLooper())
     private var active = 0
     private var starting = false
@@ -33,7 +40,7 @@ internal class Foreground(private val context: Context, private val modelLoaded:
             active++
             if (shownBy != null || starting) return@post
             starting = true
-            runCatching { context.startForegroundService(Intent(context, NimbusService::class.java)) }.onFailure {
+            runCatching { context.startForegroundService(service) }.onFailure {
                 // Android refuses this when no visible app is bound. The work then runs with the priority of its client.
                 starting = false
                 Log.w(TAG, "Not in the foreground: ${it.javaClass.simpleName}")
@@ -53,7 +60,7 @@ internal class Foreground(private val context: Context, private val modelLoaded:
     fun show(service: Service) {
         val manager = service.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Answers for apps", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(service, 0, Intent(service, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(service, 0, screen, PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(service, CHANNEL)
             .setSmallIcon(R.drawable.ic_ai_runtime).setContentTitle("Nimbus AI is ready for your apps")
             .setContentText("The model is in memory. It leaves by itself when no app needs it.").setContentIntent(open).setOngoing(true).build()

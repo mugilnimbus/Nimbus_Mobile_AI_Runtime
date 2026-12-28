@@ -1,5 +1,6 @@
 package com.nimbus.ai.runtime
 
+import com.nimbus.ai.runtime.models.ChatMessage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

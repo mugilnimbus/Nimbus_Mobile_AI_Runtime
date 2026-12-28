@@ -1,7 +1,7 @@
 package com.nimbus.ai.runtime.server.engine
 
-import com.nimbus.ai.runtime.MiniJson
-import com.nimbus.ai.runtime.writeJson
+import com.nimbus.ai.runtime.server.requests.MiniJson
+import com.nimbus.ai.runtime.server.requests.writeJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test

@@ -2,11 +2,12 @@ package com.nimbus.ai.runtime.server.queue
 
 import android.os.SystemClock
 import com.nimbus.ai.api.NimbusErrorCode
+import com.nimbus.ai.api.NimbusEventType
 import com.nimbus.ai.runtime.control.OpenRequest
 import com.nimbus.ai.runtime.control.RecentRequest
-import com.nimbus.ai.runtime.server.Caller
-import com.nimbus.ai.runtime.server.ServerFailure
-import com.nimbus.ai.runtime.server.gate.EventStream
+import com.nimbus.ai.runtime.server.requests.Caller
+import com.nimbus.ai.runtime.server.requests.ServerFailure
+import com.nimbus.ai.runtime.server.wire.EventStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -30,8 +31,9 @@ internal class Ticket(val caller: Caller, val requestId: String, val events: Eve
     fun record(): RecentRequest {
         val answer = events.answer
         val now = System.currentTimeMillis()
+        val ending = when (val sent = events.ending) { null -> RecentRequest.APP_LEFT; NimbusEventType.COMPLETED -> RecentRequest.EMBEDDED; else -> sent }
         return RecentRequest(
-            caller.packageName, now, (now - arrivedAt).coerceAtLeast(0), events.ending ?: EventStream.APP_LEFT, answer?.usage?.inputTokens, answer?.usage?.outputTokens,
+            caller.packageName, now, (now - arrivedAt).coerceAtLeast(0), ending, answer?.usage?.inputTokens, answer?.usage?.outputTokens,
             answer?.usage?.contextUsedTokens, answer?.readPerSecond ?: 0.0, answer?.writtenPerSecond ?: 0.0
         )
     }

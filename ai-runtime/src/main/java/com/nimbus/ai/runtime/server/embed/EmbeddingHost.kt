@@ -1,6 +1,5 @@
 package com.nimbus.ai.runtime.server.embed
 
-import android.app.ActivityManager
 import android.content.Context
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
@@ -9,22 +8,23 @@ import com.google.ai.edge.litertlm.EmbeddingEngineConfig
 import com.google.ai.edge.litertlm.EmbeddingOptions
 import com.google.ai.edge.litertlm.InputData
 import com.nimbus.ai.api.NimbusErrorCode
-import com.nimbus.ai.runtime.InstalledModel
-import com.nimbus.ai.runtime.RuntimeBackend
-import com.nimbus.ai.runtime.isEmbedding
-import com.nimbus.ai.runtime.isRetired
-import com.nimbus.ai.runtime.runtimeBackendOrder
-import com.nimbus.ai.runtime.server.EmbeddingRequest
-import com.nimbus.ai.runtime.server.MediaKind
-import com.nimbus.ai.runtime.server.ServerFailure
-import com.nimbus.ai.runtime.server.ServerTurn
-import com.nimbus.ai.runtime.server.control.RuntimeModelStore
-import com.nimbus.ai.runtime.server.control.SettingsStore
-import com.nimbus.ai.runtime.server.control.embeddingCache
-import com.nimbus.ai.runtime.server.engine.SearchGpuCrashGuard
-import com.nimbus.ai.runtime.server.engine.gpuAllowedOrder
-import com.nimbus.ai.runtime.server.gate.EventStream
+import com.nimbus.ai.runtime.models.InstalledModel
+import com.nimbus.ai.runtime.models.RuntimeBackend
+import com.nimbus.ai.runtime.models.RuntimeModelStore
+import com.nimbus.ai.runtime.models.embeddingCache
+import com.nimbus.ai.runtime.models.isEmbedding
+import com.nimbus.ai.runtime.models.isRetired
+import com.nimbus.ai.runtime.models.runtimeBackendOrder
+import com.nimbus.ai.runtime.server.gpu.SearchGpuCrashGuard
+import com.nimbus.ai.runtime.server.gpu.gpuAllowedOrder
+import com.nimbus.ai.runtime.server.lifecycle.PhoneMemory
 import com.nimbus.ai.runtime.server.queue.Work
+import com.nimbus.ai.runtime.server.requests.EmbeddingRequest
+import com.nimbus.ai.runtime.server.requests.MediaKind
+import com.nimbus.ai.runtime.server.requests.ServerFailure
+import com.nimbus.ai.runtime.server.requests.ServerTurn
+import com.nimbus.ai.runtime.server.settings.SettingsStore
+import com.nimbus.ai.runtime.server.wire.EventStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,6 +53,7 @@ internal class EmbeddingHost(
     private var loaded: Parts? = null
     private var idle: Job? = null
     private val gpu = SearchGpuCrashGuard(context)
+    private val phone = PhoneMemory(context)
 
     /** Called after the model left memory, from any thread. */
     @Volatile var unloaded: () -> Unit = {}
@@ -78,7 +79,7 @@ internal class EmbeddingHost(
                         engine.computeEmbedding(parts(input), options).embedding
                     } catch (error: Exception) {
                         val tokens = tooManyTokens(error) ?: throw error
-                        throw ServerFailure(NimbusErrorCode.INPUT_TOO_LARGE, "Input $index has $tokens tokens. The limit is $MAX_INPUT_TOKENS", requiredTokens = tokens, contextTokens = MAX_INPUT_TOKENS)
+                        throw ServerFailure(NimbusErrorCode.INPUT_TOO_LARGE, "Input $index has $tokens tokens. The limit is ${model.contextWindow}", requiredTokens = tokens, contextTokens = model.contextWindow)
                     }
                     events.embedding(index, vector)
                 }
@@ -96,7 +97,7 @@ internal class EmbeddingHost(
         if (part.kind == MediaKind.IMAGE) InputData.Image(bytes) else InputData.Audio(bytes)
     } + listOfNotNull(input.text.takeIf { it.isNotBlank() }?.let(InputData::Text))
 
-    private fun engineFor(model: InstalledModel, media: Set<MediaKind>, events: EventStream): EmbeddingEngine {
+    private suspend fun engineFor(model: InstalledModel, media: Set<MediaKind>, events: EventStream): EmbeddingEngine {
         val old = loaded?.takeIf { it.id == model.id }
         val wanted = Parts(model.id, old?.media.orEmpty() + media, settings.current.backend)
         // A crash of the GPU driver ends the process, so each request with pictures leaves a mark while it runs.
@@ -108,8 +109,7 @@ internal class EmbeddingHost(
         events.loading(model.name)
         val file = models.fileFor(model)
         if (!models.intact(model)) throw ServerFailure(NimbusErrorCode.NO_MODEL, "The file of ${model.name} was changed or removed. Open Models in Nimbus AI")
-        val memory = ActivityManager.MemoryInfo().also(context.getSystemService(ActivityManager::class.java)::getMemoryInfo)
-        if (memory.lowMemory) throw ServerFailure(NimbusErrorCode.NOT_ENOUGH_MEMORY, "The phone has too little free memory for ${model.name}. Close other apps")
+        phone.requireRoom(model, model.contextWindow)
         val cache = embeddingCache(context).apply { mkdirs() }
         val pictures = MediaKind.IMAGE in wanted.media
         val order = if (pictures) gpuAllowedOrder(runtimeBackendOrder(wanted.backend, model.capabilities), blocked) else listOf(RuntimeBackend.CPU)
@@ -120,7 +120,7 @@ internal class EmbeddingHost(
                 visionBackend = if (!pictures) null else if (choice == RuntimeBackend.GPU) Backend.GPU() else Backend.CPU(),
                 audioBackend = if (MediaKind.AUDIO in wanted.media) Backend.CPU() else null,
                 cacheDir = cache.absolutePath,
-                maxInputLength = MAX_INPUT_TOKENS,
+                maxInputLength = model.contextWindow,
                 visionTokensPerImage = PICTURE_TOKENS.takeIf { pictures },
                 minVisionTokensPerImage = PICTURE_TOKENS.takeIf { pictures }
             ))
@@ -167,11 +167,10 @@ internal class EmbeddingHost(
         changed()
     }
 
-    companion object {
-        const val MAX_INPUT_TOKENS = 2_048
+    private companion object {
         /** The most that the model file supports. */
-        private const val PICTURE_TOKENS = 140
-        private const val TAG = "NimbusServer"
+        const val PICTURE_TOKENS = 140
+        const val TAG = "NimbusServer"
     }
 }
 

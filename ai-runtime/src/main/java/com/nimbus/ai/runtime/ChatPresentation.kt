@@ -1,5 +1,7 @@
 package com.nimbus.ai.runtime
 
+import com.nimbus.ai.runtime.models.ChatMessage
+
 data class ModelResponsePresentation(
     val answer: String,
     val reasoning: String,

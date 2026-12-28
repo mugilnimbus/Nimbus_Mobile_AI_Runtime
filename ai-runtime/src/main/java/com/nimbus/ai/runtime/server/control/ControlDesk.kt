@@ -10,13 +10,23 @@ import com.nimbus.ai.runtime.control.AppGrant
 import com.nimbus.ai.runtime.control.ControlAction
 import com.nimbus.ai.runtime.control.INimbusStateCallback
 import com.nimbus.ai.runtime.control.Problem
+import com.nimbus.ai.runtime.control.ServerSettings
 import com.nimbus.ai.runtime.control.ServerState
-import com.nimbus.ai.runtime.publicModels
-import com.nimbus.ai.runtime.server.ServerCore
-import com.nimbus.ai.runtime.server.ServerFailure
-import com.nimbus.ai.runtime.server.engine.GpuCrashGuard
-import com.nimbus.ai.runtime.server.engine.SearchGpuCrashGuard
+import com.nimbus.ai.runtime.models.DownloadStillFinalizingException
+import com.nimbus.ai.runtime.models.RuntimeModelStore
+import com.nimbus.ai.runtime.models.publicModels
+import com.nimbus.ai.runtime.server.access.Access
+import com.nimbus.ai.runtime.server.embed.EmbeddingHost
+import com.nimbus.ai.runtime.server.engine.ModelHost
+import com.nimbus.ai.runtime.server.gpu.GpuCrashGuard
+import com.nimbus.ai.runtime.server.gpu.SearchGpuCrashGuard
+import com.nimbus.ai.runtime.server.lifecycle.Foreground
+import com.nimbus.ai.runtime.server.lifecycle.e4bMemory
+import com.nimbus.ai.runtime.server.queue.RequestQueue
+import com.nimbus.ai.runtime.server.requests.ServerFailure
+import com.nimbus.ai.runtime.server.settings.SettingsStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -28,7 +38,18 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** Runs the screen's commands and tells it the state of the server. It also finishes model downloads. */
-internal class ControlDesk(private val context: Context, private val core: ServerCore) {
+internal class ControlDesk(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val access: Access,
+    private val settings: SettingsStore,
+    private val models: RuntimeModelStore,
+    private val model: ModelHost,
+    private val embeddings: EmbeddingHost,
+    private val queue: RequestQueue,
+    private val foreground: Foreground,
+    private val recent: RecentRequests
+) {
     private val screens: RemoteCallbackList<INimbusStateCallback> = object : RemoteCallbackList<INimbusStateCallback>() {
         override fun onCallbackDied(callback: INimbusStateCallback) = screensChanged()
     }
@@ -41,7 +62,7 @@ internal class ControlDesk(private val context: Context, private val core: Serve
     private var downloadWatch: Job? = null
 
     fun start() {
-        core.scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
             for (change in signal) {
                 try {
                     publish()
@@ -52,14 +73,14 @@ internal class ControlDesk(private val context: Context, private val core: Serve
                 delay(STATE_INTERVAL_MS)
             }
         }
-        core.scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
             // Model files that were moved back after a reinstall are listed again once their checksums match.
             files.withLock {
-                runCatching { core.models.removeLeftovers() }
-                runCatching { core.models.adoptVerifiedFiles() }
+                runCatching { models.removeLeftovers() }
+                runCatching { models.adoptVerifiedFiles() }
             }
             changed()
-            if (core.models.pending() != null) watchDownload()
+            if (models.pending() != null) watchDownload()
         }
     }
 
@@ -85,10 +106,10 @@ internal class ControlDesk(private val context: Context, private val core: Serve
         downloadWatch?.join()
     }
 
-    private fun screensChanged() { core.model.screenOpen(screens.registeredCallbackCount > 0) }
+    private fun screensChanged() { model.screenOpen(screens.registeredCallbackCount > 0) }
 
     fun command(json: String, file: ParcelFileDescriptor?) {
-        core.scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
             try {
                 file.use { run(JSONObject(json), it) }
             } catch (failure: ServerFailure) {
@@ -108,45 +129,45 @@ internal class ControlDesk(private val context: Context, private val core: Serve
         val id = command.optString("model_id")
         when (command.optString("action")) {
             ControlAction.LOAD_MODEL -> {
-                core.foreground.workStarted()
-                try { core.model.load(id) } finally { core.foreground.workEnded() }
+                foreground.workStarted()
+                try { model.load(id) } finally { foreground.workEnded() }
             }
-            ControlAction.UNLOAD_MODEL -> if (!core.model.unload("You unloaded it")) busy()
-            ControlAction.UNLOAD_SEARCH -> if (!core.embeddings.unload("You unloaded it")) busy()
-            ControlAction.SET_DEFAULT_MODEL -> files.withLock { core.models.activate(id); core.model.defaultChosen() }
+            ControlAction.UNLOAD_MODEL -> if (!model.unload("You unloaded it")) busy()
+            ControlAction.UNLOAD_SEARCH -> if (!embeddings.unload("You unloaded it")) busy()
+            ControlAction.SET_DEFAULT_MODEL -> files.withLock { models.activate(id); model.defaultChosen() }
             ControlAction.DELETE_MODEL -> files.withLock {
                 var free = false
-                core.embeddings.withoutModel(id) {
-                    free = core.model.withoutModel(id) { require(core.models.delete(id)) { "The model could not be removed" } }
+                embeddings.withoutModel(id) {
+                    free = model.withoutModel(id) { require(models.delete(id)) { "The model could not be removed" } }
                 }
                 if (!free) busy()
             }
             ControlAction.DOWNLOAD_MODEL -> {
-                val model = requireNotNull(publicModels.firstOrNull { it.id == id }) { "Unknown model" }
-                files.withLock { core.models.startDownload(model) }
+                val offer = requireNotNull(publicModels.firstOrNull { it.id == id }) { "Unknown model" }
+                files.withLock { models.startDownload(offer) }
                 watchDownload()
             }
-            ControlAction.CANCEL_DOWNLOAD -> files.withLock { core.models.cancelDownload() }
+            ControlAction.CANCEL_DOWNLOAD -> files.withLock { models.cancelDownload() }
             ControlAction.IMPORT_MODEL -> files.withLock {
                 val source = requireNotNull(file) { "The selected model could not be opened" }
                 working("Copying and checking the model") {
-                    core.models.import(command.optString("name"), ParcelFileDescriptor.AutoCloseInputStream(source)).getOrThrow()
+                    models.import(command.optString("name"), ParcelFileDescriptor.AutoCloseInputStream(source)).getOrThrow()
                 }
             }
-            ControlAction.SET_SETTING -> core.settings.set(command.getString("key"), command.get("value"))
+            ControlAction.SET_SETTING -> settings.set(command.getString("key"), command.get("value"))
             ControlAction.RETRY_GPU -> {
                 GpuCrashGuard(context).reset()
                 SearchGpuCrashGuard(context).reset()
-                core.model.unload("The GPU gets a new try")
-                core.embeddings.unload("The GPU gets a new try")
+                model.unload("The GPU gets a new try")
+                embeddings.unload("The GPU gets a new try")
             }
-            ControlAction.GRANT -> core.access.allow(AppGrant.of(command))
+            ControlAction.GRANT -> access.allow(AppGrant.of(command))
             ControlAction.REVOKE -> {
                 val app = command.getString("package")
                 // First the grant, so that no request can start between the two steps.
-                core.access.remove(app)
-                core.queue.stopAll(app) { it.fail(ServerFailure(NimbusErrorCode.ACCESS_REQUIRED, "The person removed the access of this app")) }
-                core.model.forgetChats()
+                access.remove(app)
+                queue.stopAll(app) { it.fail(ServerFailure(NimbusErrorCode.ACCESS_REQUIRED, "The person removed the access of this app")) }
+                model.forgetChats()
             }
             else -> throw IllegalArgumentException("Unknown command")
         }
@@ -168,19 +189,19 @@ internal class ControlDesk(private val context: Context, private val core: Serve
     /** Follows the download until its model is installed, failed or cancelled. Android does the download itself. */
     @Synchronized private fun watchDownload() {
         if (downloadWatch?.isActive == true) return
-        downloadWatch = core.scope.launch(Dispatchers.IO) {
+        downloadWatch = scope.launch(Dispatchers.IO) {
             while (true) {
-                val download = core.models.pending() ?: break
+                val download = models.pending() ?: break
                 when (download.status) {
                     DownloadManager.STATUS_SUCCESSFUL -> files.withLock {
                         working("Checking the downloaded model") {
-                            core.models.finishDownload(download).onFailure {
+                            models.finishDownload(download).onFailure {
                                 if (it !is DownloadStillFinalizingException) refuse(NimbusErrorCode.INTERNAL, "${it.message}. The file was removed. Download it again")
                             }
                         }
                     }
                     DownloadManager.STATUS_FAILED -> {
-                        files.withLock { core.models.finishDownload(download) }
+                        files.withLock { models.finishDownload(download) }
                         refuse(NimbusErrorCode.INTERNAL, "The model download failed (reason ${download.reason})")
                     }
                 }
@@ -203,12 +224,13 @@ internal class ControlDesk(private val context: Context, private val core: Serve
     }
 
     private fun state(): ServerState {
-        val open = core.queue.open()
+        val open = queue.open()
         return ServerState(
-            models = core.models.installed(), defaultId = core.models.active()?.id, engine = core.model.state, searchLoaded = core.embeddings.isLoaded, download = core.models.pending(),
-            fileWork = fileWork, running = open.running, waiting = open.waiting, recent = core.recent.list(), settings = core.settings.current,
-            damaged = core.models.installed().filter(core.models::isDamaged).map { it.id }.toSet(),
-            apps = core.access.current(), gpuBlocked = GpuCrashGuard(context).knownUnsafe(), problem = problem
+            models = models.installed(), defaultId = models.active()?.id, engine = model.state, searchLoaded = embeddings.isLoaded, download = models.pending(),
+            fileWork = fileWork, running = open.running, waiting = open.waiting, recent = recent.list(), settings = settings.current,
+            contextMemory = ServerSettings.CONTEXT_CHOICES.associateWith(::e4bMemory),
+            damaged = models.installed().filter(models::isDamaged).map { it.id }.toSet(),
+            apps = access.current(), gpuBlocked = GpuCrashGuard(context).knownUnsafe(), problem = problem
         )
     }
 

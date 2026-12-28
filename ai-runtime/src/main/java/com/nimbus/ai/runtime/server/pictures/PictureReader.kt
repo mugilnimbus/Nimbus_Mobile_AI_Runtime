@@ -10,17 +10,17 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import com.nimbus.ai.api.NimbusErrorCode
 import com.nimbus.ai.runtime.pictures.IPictureDecoder
-import com.nimbus.ai.runtime.server.ServerFailure
-import com.nimbus.ai.runtime.server.gate.PipeReader
-import com.nimbus.ai.runtime.server.gate.RequestReader
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeoutOrNull
+import com.nimbus.ai.runtime.server.requests.ServerFailure
+import com.nimbus.ai.runtime.server.wire.PipeReader
+import com.nimbus.ai.runtime.server.wire.RequestReader
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Gets clean pictures out of the isolated process. Each request has a process of its own, so no picture meets one of another app. */
 internal class PictureReader(private val context: Context) {

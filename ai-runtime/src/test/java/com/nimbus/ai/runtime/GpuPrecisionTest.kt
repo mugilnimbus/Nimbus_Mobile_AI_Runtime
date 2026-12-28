@@ -1,5 +1,7 @@
 package com.nimbus.ai.runtime
 
+import com.nimbus.ai.runtime.models.gpuNeedsFullPrecision
+import com.nimbus.ai.runtime.models.publicModels
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

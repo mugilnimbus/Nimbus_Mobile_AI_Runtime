@@ -1,32 +1,30 @@
 package com.nimbus.ai.runtime.server.engine
 
-import android.app.ActivityManager
 import android.content.Context
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.nimbus.ai.api.NimbusApi
 import com.nimbus.ai.api.NimbusErrorCode
-import com.nimbus.ai.runtime.InstalledModel
 import com.nimbus.ai.runtime.control.EngineState
-import com.nimbus.ai.runtime.inputs
-import com.nimbus.ai.runtime.isEmbedding
-import com.nimbus.ai.runtime.isRetired
-import com.nimbus.ai.runtime.servingModel
-import com.nimbus.ai.runtime.server.control.RuntimeModelStore
-import com.nimbus.ai.runtime.server.control.SettingsStore
-import com.nimbus.ai.runtime.server.gate.ReplySchema
+import com.nimbus.ai.runtime.models.InstalledModel
+import com.nimbus.ai.runtime.models.RuntimeModelStore
+import com.nimbus.ai.runtime.models.inputs
+import com.nimbus.ai.runtime.models.isEmbedding
+import com.nimbus.ai.runtime.models.isRetired
+import com.nimbus.ai.runtime.models.servingModel
+import com.nimbus.ai.runtime.server.lifecycle.PhoneMemory
 import com.nimbus.ai.runtime.server.lifecycle.idleUnloadReason
-import com.nimbus.ai.runtime.server.lifecycle.memoryAllowsLoad
-import com.nimbus.ai.runtime.server.lifecycle.memoryNeed
 import com.nimbus.ai.runtime.server.lifecycle.phoneNeedsMemory
-import com.nimbus.ai.runtime.server.Answer
-import com.nimbus.ai.runtime.server.ServerFailure
-import com.nimbus.ai.runtime.server.MediaKind
-import com.nimbus.ai.runtime.server.ServerRequest
-import com.nimbus.ai.runtime.server.ServerTurn
-import com.nimbus.ai.runtime.server.TokenUsage
 import com.nimbus.ai.runtime.server.lifecycle.thermalRefusal
+import com.nimbus.ai.runtime.server.requests.Answer
+import com.nimbus.ai.runtime.server.requests.MediaKind
+import com.nimbus.ai.runtime.server.requests.ServerFailure
+import com.nimbus.ai.runtime.server.requests.ServerRequest
+import com.nimbus.ai.runtime.server.requests.ServerTurn
+import com.nimbus.ai.runtime.server.requests.TokenUsage
+import com.nimbus.ai.runtime.server.settings.SettingsStore
+import com.nimbus.ai.runtime.server.wire.ReplySchema
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +46,7 @@ internal class ModelHost(
     private val settings: SettingsStore
 ) : AnswerEngine {
     private val engine = LiteRtTextEngine(context)
+    private val phone = PhoneMemory(context)
     private val use = Mutex()
     @Volatile private var running: ServerRequest? = null
     /** The person took access away, so the chat in memory must go. */
@@ -209,7 +208,7 @@ internal class ModelHost(
         update { it.copy(loadingName = native.model.name) }
         try {
             if (!withContext(Dispatchers.IO) { models.intact(native.model) }) throw ServerFailure(NimbusErrorCode.NO_MODEL, "The file of ${native.model.name} was changed or removed. Open Models in Nimbus AI")
-            requireMemory(native.model, native.profile.contextTokens)
+            phone.requireRoom(native.model, native.profile.contextTokens)
             withContext(Dispatchers.Default) { engine.load(native, events) }
             loadedAs = choice
             update { it.copy(loadedId = native.model.id, loadingName = null) }
@@ -258,16 +257,6 @@ internal class ModelHost(
         )
     }
 
-    private suspend fun requireMemory(model: InstalledModel, contextTokens: Int) {
-        // The memory of a model that just left can take a moment to come back.
-        repeat(MEMORY_CHECKS) { attempt ->
-            val memory = memory() ?: return
-            if (memoryAllowsLoad(memory.availMem, memory.lowMemory, memoryNeed(model, contextTokens))) return
-            if (attempt < MEMORY_CHECKS - 1) delay(500)
-        }
-        throw ServerFailure(NimbusErrorCode.NOT_ENOUGH_MEMORY, "The phone has too little free memory for ${model.name}. Close other apps")
-    }
-
     private fun watchIdle() {
         idleWatch?.cancel()
         idleWatch = watch({ engine.loaded }, { state.loadedByHand }, ::unload)
@@ -279,7 +268,7 @@ internal class ModelHost(
         var mostAvailable = 0L
         while (loaded()) {
             delay(5_000)
-            val memory = memory()
+            val memory = phone.read()
             mostAvailable = maxOf(mostAvailable, memory?.availMem ?: 0)
             val short = memory != null && phoneNeedsMemory(memory.availMem, mostAvailable, memory.lowMemory)
             val now = SystemClock.elapsedRealtime()
@@ -287,10 +276,6 @@ internal class ModelHost(
             if (unload(reason)) return@launch
         }
     }
-
-    private fun memory(): ActivityManager.MemoryInfo? = runCatching {
-        ActivityManager.MemoryInfo().also(context.getSystemService(ActivityManager::class.java)::getMemoryInfo)
-    }.getOrNull()
 
     private fun heat(): Int = runCatching { context.getSystemService(PowerManager::class.java).currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
 
@@ -306,7 +291,6 @@ internal class ModelHost(
 
     private companion object {
         const val TAG = "NimbusServer"
-        const val MEMORY_CHECKS = 4
     }
 }
 

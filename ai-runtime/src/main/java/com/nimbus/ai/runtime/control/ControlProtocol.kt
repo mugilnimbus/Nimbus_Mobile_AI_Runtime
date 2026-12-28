@@ -1,10 +1,11 @@
 package com.nimbus.ai.runtime.control
 
-import com.nimbus.ai.runtime.DownloadState
-import com.nimbus.ai.runtime.InstalledModel
-import com.nimbus.ai.runtime.ModelCapability
-import com.nimbus.ai.runtime.RuntimeBackend
-import com.nimbus.ai.runtime.servingModel
+import com.nimbus.ai.runtime.models.DownloadState
+import com.nimbus.ai.runtime.models.InstalledModel
+import com.nimbus.ai.runtime.models.RuntimeBackend
+import com.nimbus.ai.runtime.models.installedModel
+import com.nimbus.ai.runtime.models.servingModel
+import com.nimbus.ai.runtime.models.toJson
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -12,6 +13,9 @@ import org.json.JSONObject
  * What the screen and the server process say to each other: commands one way, the whole state the other way.
  * Both sides are the same app version, so the format can change with each release.
  */
+
+/** The screens bind to the server's private service with it. */
+internal const val CONTROL_SERVICE = "com.nimbus.ai.runtime.action.CONTROL"
 
 internal object ControlAction {
     const val LOAD_MODEL = "load_model"
@@ -30,7 +34,6 @@ internal object ControlAction {
 
 /** The settings of the server. Everything else about an answer comes from the client. */
 internal data class ServerSettings(
-    /** 16K takes 7 GB with Gemma 4 E4B on the GPU, and 8K takes 4.5 GB. */
     val contextTokens: Int = 8_192,
     /** Unload after this many minutes without a request; 0 means never. */
     val idleMinutes: Int = 5,
@@ -88,7 +91,7 @@ internal data class EngineState(
 /** A request that waits or runs. [app] is a package name. */
 internal data class OpenRequest(val app: String, val arrivedAt: Long)
 
-/** A request that ended. [ending] is a finish reason or an error code. It never holds any content. */
+/** A request that ended. [ending] is a finish reason, an error code, or one of the two below. It never holds any content. */
 internal data class RecentRequest(
     val app: String,
     val endedAt: Long,
@@ -99,7 +102,14 @@ internal data class RecentRequest(
     val contextUsedTokens: Int? = null,
     val readPerSecond: Double = 0.0,
     val writtenPerSecond: Double = 0.0
-)
+) {
+    companion object {
+        /** The app left before an ending. */
+        const val APP_LEFT = "app_left"
+        /** The app got all its vectors. */
+        const val EMBEDDED = "embedded"
+    }
+}
 
 /** One refused or failed command. [id] tells two equal problems apart. */
 internal data class Problem(val id: Int, val code: String, val message: String)
@@ -124,6 +134,8 @@ internal data class ServerState(
     val apps: List<AppGrant> = emptyList(),
     /** The GPU crashed the server on this phone, so AUTO uses the CPU. */
     val gpuBlocked: Boolean = false,
+    /** The memory in bytes that Gemma 4 E4B takes with each context length. */
+    val contextMemory: Map<Int, Long> = emptyMap(),
     val problem: Problem? = null
 ) {
     /** The model that answers the next request. */
@@ -144,6 +156,7 @@ internal data class ServerState(
         .put("recent", JSONArray(recent.map { it.toJson() }))
         .put("settings", JSONObject(settings.toMap())).put("damaged", JSONArray(damaged.toList())).put("gpu_blocked", gpuBlocked)
         .put("apps", JSONArray(apps.map { it.toJson() }))
+        .put("context_memory", JSONObject(contextMemory.mapKeys { it.key.toString() }))
         .putOpt("problem", problem?.let { JSONObject().put("id", it.id).put("code", it.code).put("message", it.message) })
 
     private fun open(request: OpenRequest) = JSONObject().put("app", request.app).put("arrived", request.arrivedAt)
@@ -168,6 +181,7 @@ internal data class ServerState(
                 damaged = json.getJSONArray("damaged").let { list -> (0 until list.length()).map(list::getString).toSet() },
                 apps = json.getJSONArray("apps").objects().map(AppGrant::of),
                 gpuBlocked = json.getBoolean("gpu_blocked"),
+                contextMemory = json.getJSONObject("context_memory").let { needs -> needs.keys().asSequence().associate { it.toInt() to needs.getLong(it) } },
                 problem = json.optJSONObject("problem")?.let { Problem(it.getInt("id"), it.getString("code"), it.getString("message")) }
             )
         }
@@ -185,19 +199,4 @@ internal fun recentRequest(json: JSONObject): RecentRequest {
     fun number(name: String) = if (json.isNull(name)) null else json.getInt(name)
     return RecentRequest(json.getString("app"), json.getLong("ended"), json.getLong("ms"), json.getString("ending"), number("input"), number("output"), number("context"),
         json.getDouble("read"), json.getDouble("written"))
-}
-
-/** Also the format of the model list that the server stores, so its names stay as in 1.x. */
-internal fun InstalledModel.toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("file", fileName)
-    .put("bytes", bytes).put("sha", sha256).put("context", contextWindow).put("license", license).put("source", source)
-    .put("accelerates", accelerates ?: "").put("capabilities", JSONArray(capabilities.map(ModelCapability::name)))
-
-internal fun installedModel(item: JSONObject): InstalledModel {
-    val names = item.getJSONArray("capabilities")
-    return InstalledModel(
-        item.getString("id"), item.getString("name"), item.getString("file"), item.getLong("bytes"), item.optString("sha"),
-        (0 until names.length()).mapNotNull { runCatching { ModelCapability.valueOf(names.getString(it)) }.getOrNull() }.toSet(),
-        item.optInt("context", 4096), item.optString("license", "Unknown"), item.optString("source", "Unknown"),
-        item.optString("accelerates").takeIf { it.isNotBlank() }
-    )
 }

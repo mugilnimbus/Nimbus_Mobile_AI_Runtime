@@ -63,7 +63,7 @@
 
         <!-- Wakes a frozen Nimbus AI. It has no interface: docs/adr/0009. -->
         <service
-            android:name=".WakeService"
+            android:name=".server.WakeService"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.nimbus.ai.action.WAKE" />
@@ -79,7 +79,7 @@
 
         <!-- Android's download manager is another app, so this must be exported. Android alone can send the action. -->
         <receiver
-            android:name=".server.control.DownloadReceiver"
+            android:name=".server.DownloadReceiver"
             android:exported="true"
             android:process=":server">
             <intent-filter>
@@ -89,8 +89,12 @@
 
         <!-- The screen's private door to the server process. -->
         <service
-            android:name=".server.control.ControlService"
+            android:name=".server.ControlService"
             android:exported="false"
-            android:process=":server" />
+            android:process=":server">
+            <intent-filter>
+                <action android:name="com.nimbus.ai.runtime.action.CONTROL" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

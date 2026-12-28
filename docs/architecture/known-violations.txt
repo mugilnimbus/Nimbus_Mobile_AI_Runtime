@@ -1,18 +1,2 @@
 # Violations that existed when the component map was adopted. This list may only get shorter.
 # Each line: size, rule, place. Written by scripts/structure.py.
-1 not-allowed control->server ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control/ControlDesk.kt
-1 not-allowed control->server ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control/ControlService.kt
-1 not-allowed engine->screens ai-runtime/src/main/java/com/nimbus/ai/runtime/server/engine/ModelHost.kt
-1 not-allowed lifecycle->screens ai-runtime/src/main/java/com/nimbus/ai/runtime/server/lifecycle/Foreground.kt
-1 not-allowed lifecycle->server ai-runtime/src/main/java/com/nimbus/ai/runtime/server/lifecycle/Foreground.kt
-1 not-allowed models->embed ai-runtime/src/main/java/com/nimbus/ai/runtime/RuntimeTypes.kt
-1 not-allowed models->protocol ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control/RuntimeModelStore.kt
-1 not-allowed models->server ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control/DownloadReceiver.kt
-1 not-allowed queue->engine ai-runtime/src/main/java/com/nimbus/ai/runtime/server/queue/Work.kt
-1 not-allowed screens->control ai-runtime/src/main/java/com/nimbus/ai/runtime/ServerLink.kt
-1 not-allowed screens->wire ai-runtime/src/main/java/com/nimbus/ai/runtime/Parts.kt
-1 shared-package com.nimbus.ai.runtime access+models+requests+screens+server
-1 shared-package com.nimbus.ai.runtime.server requests+server
-1 shared-package com.nimbus.ai.runtime.server.control control+models+settings
-1 shared-package com.nimbus.ai.runtime.server.engine engine+gpu
-1 shared-package com.nimbus.ai.runtime.server.gate access+wire

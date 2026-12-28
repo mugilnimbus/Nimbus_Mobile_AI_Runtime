@@ -1,10 +1,10 @@
 package com.nimbus.ai.runtime.server.engine
 
-import com.nimbus.ai.runtime.InstalledModel
-import com.nimbus.ai.runtime.ModelCapability
-import com.nimbus.ai.runtime.RuntimeBackend
-import com.nimbus.ai.runtime.server.ServerRequest
-import com.nimbus.ai.runtime.server.ServerToolCall
+import com.nimbus.ai.runtime.models.InstalledModel
+import com.nimbus.ai.runtime.models.ModelCapability
+import com.nimbus.ai.runtime.models.RuntimeBackend
+import com.nimbus.ai.runtime.server.requests.ServerRequest
+import com.nimbus.ai.runtime.server.requests.ServerToolCall
 import java.io.File
 
 /**

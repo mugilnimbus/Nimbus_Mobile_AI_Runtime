@@ -24,7 +24,7 @@ Server process:  access, wire ──▶ queue ──▶ engine, with conversatio
 Picture process: pictures (isolated, only while a request has a picture)
 ```
 
-The [component map](architecture/components.toml) says what each part owns and what it may use. `scripts/structure.py` checks the code against it. The [front-end contract](architecture/contracts/frontend.md) lists what each screen needs.
+The [component map](architecture/components.toml) says what each part owns and what it may use. `scripts/structure.py` checks the code against it. [Contracts](architecture/contracts/) hold the interface of a component, and the [front-end contract](architecture/contracts/frontend.md) lists what each screen needs.
 
 ## Rules
 

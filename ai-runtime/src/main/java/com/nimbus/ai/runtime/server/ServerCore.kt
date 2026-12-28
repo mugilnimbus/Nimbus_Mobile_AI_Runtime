@@ -2,6 +2,7 @@ package com.nimbus.ai.runtime.server
 
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
@@ -9,15 +10,15 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import com.nimbus.ai.api.NimbusPermission
+import com.nimbus.ai.runtime.MainActivity
+import com.nimbus.ai.runtime.models.RuntimeModelStore
+import com.nimbus.ai.runtime.server.access.Access
+import com.nimbus.ai.runtime.server.access.CrashMarks
+import com.nimbus.ai.runtime.server.access.GrantStore
 import com.nimbus.ai.runtime.server.control.ControlDesk
 import com.nimbus.ai.runtime.server.control.RecentRequests
-import com.nimbus.ai.runtime.server.control.RuntimeModelStore
-import com.nimbus.ai.runtime.server.control.SettingsStore
 import com.nimbus.ai.runtime.server.embed.EmbeddingHost
 import com.nimbus.ai.runtime.server.engine.ModelHost
-import com.nimbus.ai.runtime.server.gate.Access
-import com.nimbus.ai.runtime.server.gate.CrashMarks
-import com.nimbus.ai.runtime.server.gate.GrantStore
 import com.nimbus.ai.runtime.server.lifecycle.Foreground
 import com.nimbus.ai.runtime.server.lifecycle.trimReleasesEngine
 import com.nimbus.ai.runtime.server.pictures.PictureReader
@@ -26,6 +27,7 @@ import com.nimbus.ai.runtime.server.queue.HeldData
 import com.nimbus.ai.runtime.server.queue.Lane
 import com.nimbus.ai.runtime.server.queue.RequestQueue
 import com.nimbus.ai.runtime.server.queue.Ticket
+import com.nimbus.ai.runtime.server.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,12 +59,12 @@ internal class ServerCore private constructor(context: Context) {
     val model = ModelHost(context, scope, models, settings)
     val embeddings = EmbeddingHost(context, models, settings) { loaded, unload -> model.watch(loaded, { false }, unload) }
     val queue = RequestQueue(scope, RequestGate(access, crashes))
-    val foreground = Foreground(context, { model.loaded || embeddings.isLoaded }) { unload("Android can freeze Nimbus AI now") }
+    val foreground = Foreground(context, Intent(context, NimbusService::class.java), Intent(context, MainActivity::class.java), { model.loaded || embeddings.isLoaded }) { unload("Android can freeze Nimbus AI now") }
     private val stored = context.getSharedPreferences("recent_requests", Context.MODE_PRIVATE)
     val recent = RecentRequests(stored.getString("list", null)) { stored.edit().putString("list", it).apply() }
     val held = HeldData()
     val pictures = PictureReader(context)
-    val control = ControlDesk(context, this)
+    val control = ControlDesk(context, scope, access, settings, models, model, embeddings, queue, foreground, recent)
 
     init {
         model.changed = control::changed

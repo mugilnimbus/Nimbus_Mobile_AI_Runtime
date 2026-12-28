@@ -1,7 +1,7 @@
 package com.nimbus.ai.runtime.server.queue
 
 import com.nimbus.ai.api.NimbusErrorCode
-import com.nimbus.ai.runtime.server.ServerFailure
+import com.nimbus.ai.runtime.server.requests.ServerFailure
 
 /** The memory of all requests that wait or run, so many large ones cannot end the server. */
 internal class HeldData(private val limit: Long = LIMIT_BYTES) {

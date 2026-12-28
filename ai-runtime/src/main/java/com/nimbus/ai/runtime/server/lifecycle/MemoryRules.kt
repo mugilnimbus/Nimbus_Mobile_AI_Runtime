@@ -3,8 +3,9 @@ package com.nimbus.ai.runtime.server.lifecycle
 import android.content.ComponentCallbacks2
 import android.os.PowerManager
 import com.nimbus.ai.api.NimbusErrorCode
-import com.nimbus.ai.runtime.InstalledModel
-import com.nimbus.ai.runtime.server.ServerFailure
+import com.nimbus.ai.runtime.models.InstalledModel
+import com.nimbus.ai.runtime.models.isEmbedding
+import com.nimbus.ai.runtime.server.requests.ServerFailure
 
 /**
  * Whether a trim level means real memory pressure. UI_HIDDEN (20) only says Nimbus AI's screen closed, and
@@ -36,13 +37,22 @@ internal fun phoneNeedsMemory(availableBytes: Long, mostAvailableWhileIdle: Long
 
 private const val MEMORY_FALL_BYTES = 1_000_000_000L
 
+/** The memory of Gemma 4 E4B on the GPU, measured in this app with a full context of this length. */
+internal fun e4bMemory(contextTokens: Int): Long = when {
+    contextTokens > 8_192 -> 7_950_000_000L
+    contextTokens > 4_096 -> 5_380_000_000L
+    else -> 4_350_000_000L
+}
+
 /**
- * The memory that a model needs with this context on the GPU. E4B was measured in this app with a full context. E2B was measured without
- * its image and audio parts, so its value is a minimum. For an imported model, the ratio of E4B to its file size counts.
+ * The memory that must be free before a model loads. E2B was measured without its image and audio parts, so its value is a minimum.
+ * For an imported model, the ratio of E4B to its file size counts. The search model is small and has no value: only Android's own
+ * low-memory flag refuses it.
  */
-internal fun memoryNeed(model: InstalledModel, contextTokens: Int): Long = when (model.id) {
-    "gemma-4-e4b-it" -> when { contextTokens > 8_192 -> 7_950_000_000L; contextTokens > 4_096 -> 5_380_000_000L; else -> 4_350_000_000L }
-    "gemma-4-e2b-it" -> 2_560_000_000L
+internal fun memoryNeed(model: InstalledModel, contextTokens: Int): Long = when {
+    model.isEmbedding -> 0L
+    model.id == "gemma-4-e4b-it" -> e4bMemory(contextTokens)
+    model.id == "gemma-4-e2b-it" -> 2_560_000_000L
     else -> model.bytes / 10 * 16
 }
 

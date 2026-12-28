@@ -40,11 +40,7 @@ uses = ["contract", "sdk"]
 [components.models]
 owns = "The model catalog, the model files on the phone, their checksums and downloads, and the default model"
 not_owns = "Loading a model into memory"
-folder = [
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/RuntimeTypes.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control/RuntimeModelStore.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control/DownloadReceiver.kt",
-]
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/models"
 uses = []
 
 [components.protocol]
@@ -58,29 +54,19 @@ uses = ["contract", "models"]
 [components.requests]
 owns = "What one request, one answer and one failure are inside the server, and the JSON text of the model"
 not_owns = "Reading or answering a request"
-folder = [
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/ServerRequest.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/Json.kt",
-]
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/requests"
 uses = ["contract"]
 
 [components.settings]
 owns = "The saved settings, their defaults and their allowed values"
 not_owns = "What a setting does"
-folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/control/SettingsStore.kt"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/settings"
 uses = ["models", "protocol"]
 
 [components.wire]
 owns = "Reading a client request within the input limits, and writing its events with exactly one ending"
 not_owns = "Who may send a request, and when it runs"
-folder = [
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/EventStream.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/PipeReader.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/ReplySchema.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/RequestParser.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/RequestReader.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/WavSound.kt",
-]
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/wire"
 uses = ["contract", "requests"]
 
 [components.queue]
@@ -92,12 +78,7 @@ uses = ["contract", "protocol", "requests", "wire"]
 [components.access]
 owns = "Who an app is, what the person allowed it, and the pause of an app that crashes the engine"
 not_owns = "The Allow screen"
-folder = [
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/AppIdentity.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/Access.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/CrashMarks.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gate/GrantStore.kt",
-]
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/access"
 uses = ["contract", "protocol", "queue", "requests"]
 
 [components.pictures]
@@ -115,7 +96,7 @@ uses = ["requests"]
 [components.gpu]
 owns = "Whether a model may use the GPU, also after a GPU crash"
 not_owns = "Loading a model"
-folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/engine/BackendCrashGuard.kt"
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/gpu"
 uses = ["models"]
 
 [components.lifecycle]
@@ -145,31 +126,11 @@ uses = ["access", "contract", "embed", "engine", "gpu", "lifecycle", "models", "
 [components.server]
 owns = "Starting the server process, connecting its components, and the service that clients bind to"
 not_owns = "Any rule"
-folder = [
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/WakeService.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/NimbusService.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/server/ServerCore.kt",
-]
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime/server"
 uses = ["*"]
 
 [components.screens]
 owns = "Every screen of the app, also the Allow screen"
 not_owns = "Any rule of the server. It reaches the server through protocol and the SDK"
-folder = [
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/AllowActivity.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/AppsScreen.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/ChatPresentation.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/HomeScreen.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/LineIcons.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/MainActivity.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/MarkdownPresentation.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/MathText.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/ModelsScreen.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/Parts.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/RuntimeChatScreen.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/RuntimeViewModel.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/RuntimeVisuals.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/ServerLink.kt",
-  "ai-runtime/src/main/java/com/nimbus/ai/runtime/SettingsScreen.kt",
-]
+folder = "ai-runtime/src/main/java/com/nimbus/ai/runtime"
 uses = ["access", "contract", "models", "protocol", "sdk"]

@@ -1,14 +1,14 @@
 package com.nimbus.ai.runtime.server.conversation
 
-import com.nimbus.ai.runtime.server.ChatOwner
-import com.nimbus.ai.runtime.server.Media
-import com.nimbus.ai.runtime.server.MediaData
-import com.nimbus.ai.runtime.server.MediaKind
-import com.nimbus.ai.runtime.server.ServerRequest
-import com.nimbus.ai.runtime.server.ServerToolCall
-import com.nimbus.ai.runtime.server.ServerTurn.Assistant
-import com.nimbus.ai.runtime.server.ServerTurn.ToolResult
-import com.nimbus.ai.runtime.server.ServerTurn.User
+import com.nimbus.ai.runtime.server.requests.ChatOwner
+import com.nimbus.ai.runtime.server.requests.Media
+import com.nimbus.ai.runtime.server.requests.MediaData
+import com.nimbus.ai.runtime.server.requests.MediaKind
+import com.nimbus.ai.runtime.server.requests.ServerRequest
+import com.nimbus.ai.runtime.server.requests.ServerToolCall
+import com.nimbus.ai.runtime.server.requests.ServerTurn.Assistant
+import com.nimbus.ai.runtime.server.requests.ServerTurn.ToolResult
+import com.nimbus.ai.runtime.server.requests.ServerTurn.User
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

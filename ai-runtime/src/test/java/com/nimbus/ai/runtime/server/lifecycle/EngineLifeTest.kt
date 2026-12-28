@@ -1,8 +1,8 @@
 package com.nimbus.ai.runtime.server.lifecycle
 
-import com.nimbus.ai.runtime.InstalledModel
-import com.nimbus.ai.runtime.ModelCapability
 import com.nimbus.ai.runtime.control.ServerSettings
+import com.nimbus.ai.runtime.models.InstalledModel
+import com.nimbus.ai.runtime.models.ModelCapability
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -69,6 +69,13 @@ class EngineLifeTest {
         val e4b = model("gemma-4-e4b-it")
         assertTrue(memoryNeed(e4b, 16_384) > memoryNeed(e4b, 8_192))
         assertTrue(memoryNeed(e4b, 8_192) > memoryNeed(e4b, 4_096))
+    }
+
+    @Test
+    fun theSearchModelIsRefusedOnlyWhenAndroidIsShortOfMemory() {
+        val need = memoryNeed(model("embeddinggemma-2-740m").copy(capabilities = setOf(ModelCapability.EMBEDDING)), 2_048)
+        assertTrue(memoryAllowsLoad(1, shortOfMemory = false, neededBytes = need))
+        assertFalse(memoryAllowsLoad(Long.MAX_VALUE, shortOfMemory = true, neededBytes = need))
     }
 
     @Test
