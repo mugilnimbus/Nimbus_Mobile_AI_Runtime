@@ -9,7 +9,7 @@ This page is for developers of any Android app that wants to use the model in Ni
 - **The client owns the conversation.** Send all of it with each request. Nimbus AI keeps only a cache, which can disappear at any time.
 - **The client owns its tools.** Nimbus AI returns a tool call. The client checks it, runs it and sends the result.
 - **The person owns the model.** A client cannot choose or load a model. The status says which model answers.
-- **Nothing is dropped silently.** An unknown option, or a conversation that is too long, is an error.
+- **Nothing is dropped silently.** An unknown option is an error. A conversation that is too long goes on without its oldest turns, and `leftOutTurns` says how many. See [Rolling context](#rolling-context).
 - **Each request has one ending:** `completed`, `failed` or `cancelled`.
 
 ## Two ways to connect
@@ -268,7 +268,7 @@ Events arrive in order. `sequence` starts at 1 and rises by 1. If a number is mi
 ```json
 {"type": "completed", "requestId": "0f8c2a52-5a0e-4a53-9a57-0b1f6c2a7d10", "sequence": 41,
  "finishReason": "stop", "modelId": "gemma-4-e4b-it", "backend": "GPU",
- "usage": {"inputTokens": 1510, "cachedInputTokens": 1459, "outputTokens": 38, "contextUsedTokens": 1548, "contextTokens": 8192}}
+ "usage": {"inputTokens": 1510, "cachedInputTokens": 1459, "outputTokens": 38, "contextUsedTokens": 1548, "contextTokens": 8192, "leftOutTurns": 0}}
 ```
 
 | `usage` field | Exact count of |
@@ -278,10 +278,27 @@ Events arrive in order. `sequence` starts at 1 and rises by 1. If a number is mi
 | `outputTokens` | The answer, with reasoning and tool calls |
 | `contextUsedTokens` | Everything in the context after the answer |
 | `contextTokens` | The size of the context |
+| `leftOutTurns` | The oldest items of `input` that the model did not read. 0 if it read all of them |
 
 Each count comes from the engine. Nimbus AI never estimates one: if the engine gives no count, the field is missing. `cancelled` and `failed` have no `usage`.
 
 A client must ignore event types and fields that it does not know.
+
+## Rolling context
+
+If the conversation and a full answer do not fit the context, Nimbus AI leaves out the oldest turns. This works for every app.
+
+| Part of the request | What happens |
+|---|---|
+| `instructions` and `tools` | They always stay, complete |
+| The newest question, with the tool calls and results after it | They always stay |
+| Older questions | The oldest leave first. A question leaves together with its answer, tool calls and results |
+| How many | About half of what can leave, so the next turns are fast again |
+| What the client sees | `leftOutTurns` in `completed`. Nothing is removed from the client's own conversation |
+
+- **Send the whole conversation as before.** Nimbus AI chooses the turns again when it needs to.
+- **The model does not know what was left out.** Put facts that it must always know in `instructions`, or send them again with the question.
+- **Only the person can turn it off,** in the Settings of Nimbus AI. A conversation that is too long then fails with `CONTEXT_EXCEEDED`. A client has no option for it.
 
 ## Errors
 
@@ -294,7 +311,7 @@ A client must ignore event types and fields that it does not know.
 | `UNSUPPORTED_INPUT` | No | The model cannot read images or audio | Send text only |
 | `UNSUPPORTED_CLIENT` | No | The app shares its Android user ID | Remove `sharedUserId` |
 | `INPUT_TOO_LARGE` | No | A limit on this page was passed | Send less |
-| `CONTEXT_EXCEEDED` | No | The conversation does not fit the context. The event also holds `contextTokens` and, if it is known, the exact `requiredTokens` | Remove or shorten old turns |
+| `CONTEXT_EXCEEDED` | No | `instructions`, `tools` and the newest question do not fit the context, or the person turned the rolling context off. The event also holds `contextTokens` and, if it is known, the exact `requiredTokens` | Shorten the request |
 | `NO_MODEL` | No | No model is installed, or its file was changed | Open Nimbus AI |
 | `MODEL_LOAD_FAILED` | No | The model cannot start on this phone | Tell the person |
 | `NOT_ENOUGH_MEMORY` | Yes | Too little free memory | Try later |
@@ -338,6 +355,17 @@ If the server stops before any reasoning, text or tool call arrives, the SDK rec
 | Length of a text | 8,000 characters and 2,048 tokens. A longer text fails with `INPUT_TOO_LARGE`. If the tokens are too many, `requiredTokens` holds the exact count |
 | `dimensions` | 128, 256, 512, 768. Default 768 |
 
+Nimbus AI sends each text to the model as it is. The model finds more with a label in front of the text. Use the same labels for the whole index:
+
+| Text | Label |
+|---|---|
+| A question | `task: search result \| query: {question}` |
+| A note or document | `title: {title} \| text: {content}`. Without a title: `title: none \| text: {content}` |
+| A question about code | `task: code retrieval \| query: {question}` |
+| Texts to compare with each other | `task: sentence similarity \| query: {content}`, for all of them |
+
+In the [search test](../bench/results/2.0.0-beta.1-embeddings.md), the right note was in the first five for 46 of 50 questions with labels, and for 43 of 50 without.
+
 ## Test your app
 
 `nimbus-ai-sdk-testing` holds `FakeNimbusClient`. It runs without a phone and can produce every event, ending and error code.
@@ -351,7 +379,7 @@ Before you release, check these cases:
 | The answer ends with `length` | It is not shown or stored as complete |
 | Nimbus AI is force-stopped during an answer | Your app can ask again with the same conversation |
 | The person changes the model during a chat | The chat continues |
-| The conversation passes the context | Your app shortens it and tells the person if needed |
+| The conversation passes the context | The answer comes, and your app tells the person if `leftOutTurns` matters |
 
 ## Without the SDK
 
@@ -445,6 +473,6 @@ Only `input` is required. The defaults are those of the SDK, and `priority` and 
 | `status: completed` for every answer | `finishReason` |
 | `POST /v1/embeddings` | `embed` |
 | Binder protocol 3: `openSession`, `sendMessage`, `closeSession` | `respond` |
-| Nimbus AI shortens a long chat | The client shortens it after `CONTEXT_EXCEEDED` |
+| Nimbus AI shortens a long chat | The same, and `leftOutTurns` says by how much |
 
 The 2.0 beta has no 1.x API. An app that uses HTTP, a token or protocol 3 stops working until it uses this contract. See [Releases](REQUIREMENTS.md#releases).

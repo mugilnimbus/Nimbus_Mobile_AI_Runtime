@@ -120,9 +120,9 @@ internal fun ChatScreen(state: RuntimeUiState, vm: RuntimeViewModel, navigationV
                     }
                 }
             }
-            items(state.messages, key = { it.id }) { message ->
-                if (message.fromUser) UserBubble(message) else AssistantBubble(message.text, message.reasoning, false)
-            }
+            items(state.messages.take(state.leftOut), key = { it.id }) { MessageBubble(it) }
+            if (state.leftOut > 0) item(key = "left-out") { LeftOutLine() }
+            items(state.messages.drop(state.leftOut), key = { it.id }) { MessageBubble(it) }
             if (state.partialText.isNotEmpty()) item(key = "streaming-response") { StreamingAssistantBubble(state.partialText, state.partialReasoning) }
             else if (state.partialReasoning.isNotEmpty()) item(key = "thinking") { ThinkingIndicator("Thinking: " + state.partialReasoning.takeLast(120).substringAfterLast('\n').trim()) }
             else if (state.generating) item(key = "loading-response") { ThinkingIndicator(state.waitingFor) }
@@ -168,6 +168,21 @@ private fun ChatTools(state: RuntimeUiState, onPicture: () -> Unit, vm: RuntimeV
 private fun Thumbnail(jpeg: ByteArray, size: Dp) {
     val picture = remember(jpeg) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = 8 })?.asImageBitmap() } ?: return
     Image(picture, "Picture", Modifier.size(size).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+}
+
+@Composable
+private fun MessageBubble(message: ChatMessage) = if (message.fromUser) UserBubble(message) else AssistantBubble(message.text, message.reasoning, false)
+
+/** Marks the end of the messages that the model no longer reads. */
+@Composable
+private fun LeftOutLine() {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Text(
+            "The model no longer reads the messages above, because this chat became too long.",
+            style = MaterialTheme.typography.labelMedium, color = Aurora.colors.muted
+        )
+    }
 }
 
 @Composable

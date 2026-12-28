@@ -144,6 +144,7 @@ class SampleActivity : ComponentActivity() {
         intent.getStringExtra("together")?.let { return sendTogether(it.split(",")) }
         intent.getIntExtra("vectors", 0).takeIf { it > 0 }?.let { return makeVectors(it, intent.getIntExtra("words", 8), intent.getIntExtra("dimensions", 768)) }
         intent.getStringExtra("suite")?.let { return runSuite(it) }
+        intent.getStringExtra("embed")?.let { return runEmbeddings(it) }
         val text = intent.getStringExtra("ask") ?: return
         if (intent.getBooleanExtra("new", false)) conversation = emptyList()
         // Answers every open tool call at once.
@@ -201,6 +202,7 @@ class SampleActivity : ComponentActivity() {
                     is NimbusEvent.TextDelta -> { if (text.isEmpty()) result.put("firstMs", SystemClock.elapsedRealtime() - started); text.append(event.text) }
                     is NimbusEvent.ToolCall -> calls.put(JSONObject().put("name", event.name).put("arguments", event.arguments))
                     is NimbusEvent.Completed -> result.put("ending", event.finishReason.name).put("inputTokens", event.usage.inputTokens).put("cachedTokens", event.usage.cachedInputTokens)
+                        .put("contextUsed", event.usage.contextUsedTokens).put("leftOut", event.usage.leftOutTurns)
                     is NimbusEvent.Failed -> result.put("ending", event.error.code).put("message", event.error.message)
                     else -> Unit
                 }
@@ -211,6 +213,22 @@ class SampleActivity : ComponentActivity() {
         }
         File(filesDir, "results.json").writeText(results.toString())
         log("suite", "completed: ${results.length()}")
+    }.let { }
+
+    /** Makes the vectors for `bench/embeddings.py`, and writes them into a file with the time of each job. */
+    private fun runEmbeddings(name: String): Unit = scope.launch {
+        val jobs = JSONArray(File(filesDir, name).readText())
+        val results = JSONArray()
+        for (index in 0 until jobs.length()) {
+            val job = jobs.getJSONObject(index)
+            val texts = job.getJSONArray("texts").let { list -> List(list.length()) { list.getString(it) } }
+            val vectors = JSONArray()
+            val started = SystemClock.elapsedRealtime()
+            texts.chunked(64).forEach { part -> nimbus.embed(part, job.getInt("size")).vectors.forEach { vector -> vectors.put(JSONArray(vector.map { it.toDouble() })) } }
+            results.put(JSONObject().put("name", job.getString("name")).put("ms", SystemClock.elapsedRealtime() - started).put("vectors", vectors))
+            output.text = "${index + 1} of ${jobs.length()}"
+        }
+        File(filesDir, "vectors.json").writeText(results.toString())
     }.let { }
 
     /** The last text differs from the first only in its last word. */

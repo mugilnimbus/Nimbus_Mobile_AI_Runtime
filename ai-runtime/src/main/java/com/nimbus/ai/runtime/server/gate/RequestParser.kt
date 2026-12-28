@@ -99,9 +99,11 @@ internal object RequestParser {
         if (choice != "auto" && choice != "none") unsupported("tool_choice must be auto or none")
         schema?.let(ReplySchema::check)
         val key = json.text("conversation_key", 64)
+        val (turns, items) = turns(json.optJSONArray("input") ?: invalid("input must be a list"))
+        checkFiles(turns, files)
         return ServerRequest(
             instructions = instructions,
-            turns = turns(json.optJSONArray("input") ?: invalid("input must be a list")).also { checkFiles(it, files) },
+            turns = turns,
             tools = if (choice == "none") emptyList() else tools,
             responseSchema = schema,
             maxOutputTokens = json.whole("max_output_tokens", 1_024, 32..8_192).toInt(),
@@ -113,7 +115,8 @@ internal object RequestParser {
             background = background(json),
             reasoningTokens = json.whole("reasoning_tokens", 0, 0..8_192).toInt(),
             // The gate puts the real user ID in: the request cannot say who sent it.
-            chat = key?.takeIf { it.isNotEmpty() }?.let { ChatOwner(NOBODY, it) }
+            chat = key?.takeIf { it.isNotEmpty() }?.let { ChatOwner(NOBODY, it) },
+            inputItems = items
         )
     }
 
@@ -138,10 +141,12 @@ internal object RequestParser {
         return tools
     }
 
-    private fun turns(input: JSONArray): List<ServerTurn> {
+    /** The turns, and the position of the first item of each one. */
+    private fun turns(input: JSONArray): Pair<List<ServerTurn>, List<Int>> {
         val turns = mutableListOf<ServerTurn>()
+        val items = mutableListOf<Int>()
         val calls = mutableMapOf<String, String>()
-        input.objects("input").forEach { item ->
+        input.objects("input").forEachIndexed { index, item ->
             when (item.optString("type")) {
                 "message" -> when (item.optString("role")) {
                     "user" -> turns += ServerTurn.User(content(item, "input_text"), media(item))
@@ -167,9 +172,10 @@ internal object RequestParser {
                 }
                 else -> unsupported("Unknown input type: ${item.optString("type").take(64)}")
             }
+            if (turns.size > items.size) items += index
         }
         if (turns.isEmpty() || turns.last() is ServerTurn.Assistant) invalid("The last input item must be a user message or a tool result")
-        return turns
+        return turns to items
     }
 
     private fun content(item: JSONObject, textType: String): String {

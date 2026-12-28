@@ -35,10 +35,12 @@ internal data class ServerSettings(
     val idleMinutes: Int = 5,
     val backend: RuntimeBackend = RuntimeBackend.AUTO,
     val mtp: Boolean = true,
+    /** Leave out the oldest turns of a chat that is too long, for every app. */
+    val rolling: Boolean = true,
     val tryItInstructions: String = "You are a helpful, accurate, private on-device assistant."
 ) {
     fun toMap(): Map<String, Any> = linkedMapOf(
-        CONTEXT_TOKENS to contextTokens, IDLE_MINUTES to idleMinutes, BACKEND to backend.name, MTP to mtp, TRY_IT_INSTRUCTIONS to tryItInstructions
+        CONTEXT_TOKENS to contextTokens, IDLE_MINUTES to idleMinutes, BACKEND to backend.name, MTP to mtp, ROLLING to rolling, TRY_IT_INSTRUCTIONS to tryItInstructions
     )
 
     /** These settings with [key] changed. Throws an [IllegalArgumentException] for an unknown key or value. */
@@ -47,6 +49,7 @@ internal data class ServerSettings(
         IDLE_MINUTES -> copy(idleMinutes = whole(value).also { require(it in 0..MAX_IDLE_MINUTES) { "The idle time must be 0 to $MAX_IDLE_MINUTES minutes" } })
         BACKEND -> copy(backend = requireNotNull(RuntimeBackend.entries.firstOrNull { it.name == value }) { "Unknown backend" })
         MTP -> copy(mtp = requireNotNull(value as? Boolean) { "$MTP must be true or false" })
+        ROLLING -> copy(rolling = requireNotNull(value as? Boolean) { "$ROLLING must be true or false" })
         TRY_IT_INSTRUCTIONS -> copy(tryItInstructions = requireNotNull(value as? String) { "The instruction must be text" }.also {
             require(it.length <= MAX_INSTRUCTIONS) { "The instruction has more than $MAX_INSTRUCTIONS characters" }
         })
@@ -60,6 +63,7 @@ internal data class ServerSettings(
         const val IDLE_MINUTES = "idle_minutes"
         const val BACKEND = "backend"
         const val MTP = "mtp"
+        const val ROLLING = "rolling_context"
         const val TRY_IT_INSTRUCTIONS = "try_it_instructions"
         val CONTEXT_CHOICES = listOf(4_096, 8_192, 16_384)
         const val MAX_IDLE_MINUTES = 240

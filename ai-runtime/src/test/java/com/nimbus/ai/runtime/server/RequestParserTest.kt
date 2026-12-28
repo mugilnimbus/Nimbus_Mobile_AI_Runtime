@@ -84,6 +84,15 @@ class RequestParserTest {
         assertEquals(null, parse().chat)
     }
 
+    @Test fun `each turn knows its place in the input of the client`() {
+        val call = """{"type":"function_call","call_id":"a","name":"find","arguments":"{}"}"""
+        val result = """{"type":"function_call_output","call_id":"a","output":"x"}"""
+        val said = """{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I look"}]}"""
+        val request = parse(input = "$hi,$said,$call,$result,$hi")
+        assertEquals("the words and the call are one turn of the model", 4, request.turns.size)
+        assertEquals(listOf(0, 1, 3, 4), request.inputItems)
+    }
+
     @Test fun `broken and very deep JSON is refused without quoting it`() {
         val failure = assertThrows(ServerFailure::class.java) { RequestParser.parse("{\"input\": secret words") }
         assertEquals("INVALID_REQUEST", failure.code)

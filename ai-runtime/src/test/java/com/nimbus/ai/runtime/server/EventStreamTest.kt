@@ -89,7 +89,7 @@ class EventStreamTest {
 
     @Test fun `a count that the engine did not give is left out`() {
         stream.complete(answer.copy(usage = TokenUsage(null, null, null, null, 8_192)))
-        assertEquals(setOf("contextTokens"), sent.single().getJSONObject("usage").keys().asSequence().toSet())
+        assertEquals(setOf("contextTokens", "leftOutTurns"), sent.single().getJSONObject("usage").keys().asSequence().toSet())
     }
 
     @Test fun `a tool call that does not fit in one event is refused`() {

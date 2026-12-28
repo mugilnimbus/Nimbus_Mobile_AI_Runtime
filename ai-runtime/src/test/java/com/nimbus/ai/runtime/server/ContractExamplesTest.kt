@@ -31,7 +31,7 @@ class ContractExamplesTest {
         assertWritten(JSONArray(file("events")).let { list -> (0 until list.length()).map(list::getJSONObject) }) {
             queued(2); loading("Gemma 4 E4B"); started(); reasoning("Hm"); text("Hello")
             toolCall("call_1", "find_entry", "{\"amount\":4.5}")
-            complete(Answer(Answer.TOOL_CALLS, TokenUsage(1_510, 1_459, 38, 1_548, 8_192), "gemma-4-e4b-it", "GPU"))
+            complete(Answer(Answer.TOOL_CALLS, TokenUsage(1_510, 1_459, 38, 1_548, 8_192, leftOutTurns = 4), "gemma-4-e4b-it", "GPU"))
         }
         assertWritten(listOf(JSONObject(file("event-failed")))) { fail(ServerFailure("CONTEXT_EXCEEDED", "Too long", requiredTokens = 9_001, contextTokens = 8_192)) }
         assertWritten(listOf(JSONObject(file("event-busy")))) { fail(ServerFailure("BUSY", "Full", retryAfterMs = 2_000)) }

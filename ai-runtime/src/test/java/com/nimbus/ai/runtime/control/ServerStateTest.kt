@@ -27,7 +27,7 @@ class ServerStateTest {
             download = DownloadState("b", 7, 5_000_000_000, 6_000_000_000, 2, 0), fileWork = "Checking",
             running = OpenRequest("app.one", 1_790_000_000_000), waiting = listOf(OpenRequest("app.two", 2)),
             recent = listOf(RecentRequest("app.one", 3, 4, "stop", 57, 14, 71, 900.5, 21.25), RecentRequest("app.two", 5, 6, "TIMEOUT")),
-            settings = ServerSettings(4_096, 0, RuntimeBackend.CPU, false, "Be brief \"please\""),
+            settings = ServerSettings(4_096, 0, RuntimeBackend.CPU, false, false, "Be brief \"please\""),
             damaged = setOf("b"), apps = listOf(AppGrant("app.one", 10_123, "ab", setOf("CHAT", "IMAGES"))), gpuBlocked = true, problem = Problem(3, "BUSY", "Wait")
         )
         assertEquals(state, sent(state))
@@ -46,7 +46,7 @@ class ServerStateTest {
         val settings = ServerSettings()
         assertEquals(16_384, settings.with(ServerSettings.CONTEXT_TOKENS, 16_384).contextTokens)
         listOf(ServerSettings.CONTEXT_TOKENS to 5_000, ServerSettings.IDLE_MINUTES to 241, ServerSettings.IDLE_MINUTES to -1, ServerSettings.IDLE_MINUTES to "5",
-            ServerSettings.BACKEND to "NPU", ServerSettings.MTP to "yes", ServerSettings.TRY_IT_INSTRUCTIONS to "x".repeat(4_001), "other" to 1).forEach { (key, value) ->
+            ServerSettings.BACKEND to "NPU", ServerSettings.MTP to "yes", ServerSettings.ROLLING to "yes", ServerSettings.TRY_IT_INSTRUCTIONS to "x".repeat(4_001), "other" to 1).forEach { (key, value) ->
             assertThrows("$key = $value".take(60), IllegalArgumentException::class.java) { settings.with(key, value) }
         }
     }

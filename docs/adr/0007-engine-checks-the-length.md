@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
+| Status | Accepted. [ADR 0010](0010-rolling-context.md) replaces the refusal of a long chat |
 | Version | v2.0.0 |
 | Requirements | US-007, AC-007.2, AC-004.1 |
 

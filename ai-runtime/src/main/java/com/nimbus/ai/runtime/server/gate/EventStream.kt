@@ -81,7 +81,7 @@ internal class EventStream(
         answer.usage.cachedInputTokens?.let { usage.put("cachedInputTokens", it) }
         answer.usage.outputTokens?.let { usage.put("outputTokens", it) }
         answer.usage.contextUsedTokens?.let { usage.put("contextUsedTokens", it) }
-        usage.put("contextTokens", answer.usage.contextTokens)
+        usage.put("contextTokens", answer.usage.contextTokens).put("leftOutTurns", answer.usage.leftOutTurns)
         return finish(event(NimbusEventType.COMPLETED).put("finishReason", answer.finishReason).put("usage", usage)
             .put("modelId", answer.modelId).put("backend", answer.backend), answer.finishReason, answer)
     }

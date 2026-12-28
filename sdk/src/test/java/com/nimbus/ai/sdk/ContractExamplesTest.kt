@@ -42,7 +42,7 @@ class ContractExamplesTest {
         assertEquals(listOf(
             NimbusEvent.Queued(2), NimbusEvent.Loading("Gemma 4 E4B"), NimbusEvent.Started, NimbusEvent.ReasoningDelta("Hm"), NimbusEvent.TextDelta("Hello"),
             NimbusEvent.ToolCall("call_1", "find_entry", "{\"amount\":4.5}"),
-            NimbusEvent.Completed(FinishReason.TOOL_CALLS, Usage(1_510, 1_459, 38, 1_548, 8_192), "gemma-4-e4b-it", "GPU")
+            NimbusEvent.Completed(FinishReason.TOOL_CALLS, Usage(1_510, 1_459, 38, 1_548, 8_192, leftOutTurns = 4), "gemma-4-e4b-it", "GPU")
         ), events)
         assertEquals(NimbusEvent.Failed(NimbusError("CONTEXT_EXCEEDED", "Too long", false, null, 9_001, 8_192)), event("event-failed"))
         assertEquals(NimbusEvent.Failed(NimbusError("BUSY", "Full", true, 2_000)), event("event-busy"))

@@ -49,7 +49,9 @@ internal data class EngineRequest(
     val modelFile: File,
     val profile: EngineProfile,
     /** Its limits already fit the context. */
-    val conversation: ServerRequest
+    val conversation: ServerRequest,
+    /** Leave out the oldest turns of a chat that is too long. If false, the engine refuses it. */
+    val rolling: Boolean
 )
 
 internal data class EngineReply(
@@ -65,6 +67,8 @@ internal data class EngineReply(
     val contextUsedTokens: Int?,
     /** The answer stopped at a limit, so it is not complete. The engine library itself reports a normal end. */
     val cutOff: Boolean,
+    /** The oldest turns that the model did not read. */
+    val leftOut: Int,
     val readPerSecond: Double,
     val writtenPerSecond: Double
 )

@@ -23,7 +23,9 @@ internal data class ServerRequest(
     /** Tokens for reasoning before the answer. 0 turns it off. */
     val reasoningTokens: Int = 0,
     /** The chat that this request continues, or null if the app gave no key. */
-    val chat: ChatOwner? = null
+    val chat: ChatOwner? = null,
+    /** For each turn, the position of its first item in the `input` of the client. */
+    val inputItems: List<Int> = turns.indices.toList()
 )
 
 /** One chat of one app. Two apps with the same [key] have two chats. */
@@ -73,7 +75,9 @@ internal data class TokenUsage(
     val cachedInputTokens: Int?,
     val outputTokens: Int?,
     val contextUsedTokens: Int?,
-    val contextTokens: Int
+    val contextTokens: Int,
+    /** The oldest items of the client's `input` that the model did not read. */
+    val leftOutTurns: Int = 0
 )
 
 internal data class Answer(

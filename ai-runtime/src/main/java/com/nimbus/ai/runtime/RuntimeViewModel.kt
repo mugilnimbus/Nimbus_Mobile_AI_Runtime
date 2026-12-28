@@ -36,6 +36,8 @@ internal data class RuntimeUiState(
     val connected: Boolean = false,
     val server: ServerState = ServerState(),
     val messages: List<ChatMessage> = emptyList(),
+    /** The first of [messages], which the model no longer reads. */
+    val leftOut: Int = 0,
     val partialText: String = "",
     val partialReasoning: String = "",
     /** Pictures that go with the next message, as JPEG files. */
@@ -115,7 +117,7 @@ internal class RuntimeViewModel(application: Application) : AndroidViewModel(app
         if (!link.send(action, *fields)) notice(STARTING)
     }
 
-    /** Sends the whole conversation through the client contract, like any other app. */
+    /** Sends the conversation through the client contract, like any other app. */
     fun send(prompt: String) {
         if (_state.value.generating) return
         _state.update {
@@ -141,7 +143,8 @@ internal class RuntimeViewModel(application: Application) : AndroidViewModel(app
                         is NimbusEvent.Completed -> {
                             if (_state.value.partialText.isBlank()) notice("The model gave no answer. Ask in another way")
                             endAnswer()
-                            _state.update { it.copy(usedTokens = event.usage.contextUsedTokens, contextTokens = event.usage.contextTokens) }
+                            // One message is one turn, so the counts are the same.
+                            _state.update { it.copy(usedTokens = event.usage.contextUsedTokens, contextTokens = event.usage.contextTokens, leftOut = event.usage.leftOutTurns) }
                             if (event.finishReason == FinishReason.LENGTH) notice("The answer reached its length limit, so it is not complete")
                         }
                         is NimbusEvent.Failed -> { endAnswer(); notice(explain(event.error)) }
@@ -159,7 +162,8 @@ internal class RuntimeViewModel(application: Application) : AndroidViewModel(app
     }
 
     private fun explain(error: NimbusError): String = when (error.code) {
-        NimbusErrorCode.CONTEXT_EXCEEDED -> "This chat is too long for the model: ${error.requiredTokens ?: "too many"} of ${error.contextTokens ?: "its"} tokens. Start a new chat"
+        NimbusErrorCode.CONTEXT_EXCEEDED -> "${error.requiredTokens ?: "Too many"} of ${error.contextTokens} tokens: " +
+            if (_state.value.server.settings.rolling) "the message and the chat instruction are too long together. Shorten one of them" else "this chat is full. Start a new chat, or turn on Rolling context in Settings"
         else -> error.message
     }
 
@@ -201,7 +205,7 @@ internal class RuntimeViewModel(application: Application) : AndroidViewModel(app
     fun clearChat() {
         stop()
         chatKey = UUID.randomUUID().toString()
-        _state.update { it.copy(messages = emptyList(), partialText = "", attached = emptyList(), usedTokens = null) }
+        _state.update { it.copy(messages = emptyList(), leftOut = 0, partialText = "", attached = emptyList(), usedTokens = null) }
     }
 
     override fun onCleared() = link.close()

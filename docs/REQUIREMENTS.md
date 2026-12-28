@@ -68,7 +68,10 @@ Nimbus AI is a private LLM server for Android. It runs one model on the phone's 
 | AC-006.6 | US-006 | An app shares its Android user ID with another package | It asks for access | It is refused with `UNSUPPORTED_CLIENT`, because Android cannot tell the two apart |
 | AC-006.7 | US-006 | An app has `CHAT` and asks for `IMAGES` | The person refuses | The app keeps `CHAT` |
 | AC-007.1 | US-007 | An app has a chat of 6 turns | Nimbus AI is killed, and the app sends turn 7 with the whole conversation | The answer uses facts from turn 1 |
-| AC-007.2 | US-007 | A conversation is longer than the context | The app sends it | It fails with `CONTEXT_EXCEEDED`. Nimbus AI drops nothing |
+| AC-007.2 | US-007 | A conversation is longer than the context | The app sends it | The answer comes. The model reads the instructions, the tools and the newest turns, and `leftOutTurns` is the exact number of turns that it did not read |
+| AC-007.4 | US-007 | A chat has rolled two times | The app asks again | The model still follows the instructions of the app |
+| AC-007.5 | US-007 | The person turned the rolling context off, or the newest question alone is too long | The app sends a conversation that does not fit | It fails with `CONTEXT_EXCEEDED` and the exact count |
+| AC-007.6 | US-007 | A tool call is old | It is left out | Its result is left out too |
 | AC-007.3 | US-007 | A chat with text, a picture and a tool call | An answer completes | `contextUsedTokens` is equal to the engine's own count, and no count is an estimate |
 | AC-008.1 | US-008 | A request with two tools | The model calls a tool, and the app sends the result with the conversation | The final answer uses the result |
 | AC-008.2 | US-008 | A request with a JSON schema | The ending is `stop` | The text is valid against the schema |
@@ -96,7 +99,9 @@ Nimbus AI is a private LLM server for Android. It runs one model on the phone's 
 | AC-012.2 | US-012 | The SDK's test double | A client runs unit tests without a phone | It can produce every ending and every error code |
 | AC-013.1 | US-013 | EmbeddingGemma 2 is installed | An app sends 64 texts | It gets 64 vectors in the same order |
 | AC-014.1 | US-014 | The Try it screen | The person sends a message | The message goes through the same contract as an app's message |
-| AC-014.2 | US-014 | An answer was stopped or failed | The person sends the next message | The model still knows the messages on the screen |
+| AC-014.2 | US-014 | An answer was stopped or failed | The person sends the next message | The model still knows the messages on the screen, except the ones that AC-014.3 leaves out |
+| AC-014.3 | US-014 | A chat in Try it has no room for another answer | The person sends the next message | The answer comes. The model reads only the newest messages, and a line on the screen marks the ones that it no longer reads |
+| AC-014.4 | US-014 | One message alone is longer than the context | The person sends it | The screen says that the message is too long, with both counts |
 | AC-015.1 | US-015 | An app was allowed in 1.x, with the same key | It connects to 2.0 | It has the matching permissions from [API.md](API.md#move-from-1x), and no Allow screen opens |
 
 ## Non-functional requirements

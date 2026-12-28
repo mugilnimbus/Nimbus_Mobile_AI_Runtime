@@ -118,7 +118,6 @@ Your app owns the conversation and sends all of it each time. With the same `con
 ```kotlin
 package com.example.guide
 
-import com.nimbus.ai.api.NimbusErrorCode
 import com.nimbus.ai.sdk.*
 
 class Assistant(private val nimbus: NimbusClient, private val tools: Map<Tool, suspend (String) -> String> = emptyMap()) {
@@ -142,11 +141,6 @@ class Assistant(private val nimbus: NimbusClient, private val tools: Map<Tool, s
                 }
             }
             val end = ending
-            if (end is NimbusEvent.Failed && end.error.code == NimbusErrorCode.CONTEXT_EXCEEDED && turns.size > 3) {
-                // Drop the oldest exchange: everything before the second question.
-                turns = turns.drop(1).dropWhile { it !is Turn.User }
-                return@repeat
-            }
             if (end !is NimbusEvent.Completed) return null
             if (text.isNotEmpty()) turns = turns + Turn.Assistant(text.toString())
             if (end.finishReason != FinishReason.TOOL_CALLS) {
@@ -174,7 +168,7 @@ Three details keep follow-ups fast:
 - Keep `instructions`, `tools` and the sampling values the same during a chat.
 - Do not set `seed` for a chat.
 
-`usage.contextUsedTokens` and `usage.contextTokens` of each completed answer are exact. Use them to shorten a chat before it is full.
+A long chat goes on by itself: Nimbus AI leaves out the oldest turns, and `usage.leftOutTurns` says how many the model did not read. Show this to the person if an old turn matters. Your `instructions` always stay, so put facts there that the model must always know. See [Rolling context](API.md#rolling-context).
 
 ## 4. Give the model tools
 
@@ -237,7 +231,7 @@ suspend fun readReceipt(nimbus: NimbusClient, photo: ByteArray): JSONObject? {
 |---|---|
 | `ACCESS_REQUIRED`, `PERMISSION_MISSING` | A button that opens the Allow screen |
 | `NOT_INSTALLED`, `NO_MODEL`, `CANNOT_START` | What the person must do in Nimbus AI |
-| `CONTEXT_EXCEEDED` | Shorten the conversation and send it again |
+| `CONTEXT_EXCEEDED` | Shorten the instructions, the tools or the question |
 | Any code with `retryable` | A **Try again** button. Wait `retryAfterMs` first if it is there |
 | Everything else | `message`, and a report to you |
 
@@ -266,16 +260,6 @@ class AssistantTest {
         val assistant = Assistant(nimbus, mapOf(findExpense to { _ -> """{"found":true}""" }))
         assertEquals("Yes, once.", assistant.ask("Did I pay 42.50?"))
         assertEquals(Turn.ToolResult("call_1", """{"found":true}"""), nimbus.requests.last().conversation.last())
-    }
-
-    @Test fun shortensAChatThatIsTooLong() = runBlocking {
-        val assistant = Assistant(nimbus)
-        nimbus.willAnswer("One"); assistant.ask("First")
-        nimbus.willAnswer("Two"); assistant.ask("Second")
-        nimbus.willFail(NimbusErrorCode.CONTEXT_EXCEEDED, requiredTokens = 9_000)
-        nimbus.willAnswer("Three")
-        assertEquals("Three", assistant.ask("Third"))
-        assertEquals(Turn.User("Second"), nimbus.requests.last().conversation.first())
     }
 
     @Test fun keepsTheChatAfterAFailure() = runBlocking {

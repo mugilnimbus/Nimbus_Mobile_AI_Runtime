@@ -185,7 +185,7 @@ internal class ModelHost(
             complete = output.wanted
             Answer(
                 finishReason = when { reply.toolCalls.isNotEmpty() -> Answer.TOOL_CALLS; reply.cutOff -> Answer.LENGTH; else -> Answer.STOP },
-                usage = TokenUsage(reply.inputTokens, reply.cachedInputTokens, reply.outputTokens, reply.contextUsedTokens, native.profile.contextTokens),
+                usage = TokenUsage(reply.inputTokens, reply.cachedInputTokens, reply.outputTokens, reply.contextUsedTokens, native.profile.contextTokens, request.inputItems[reply.leftOut]),
                 modelId = model.id,
                 backend = reply.backend,
                 readPerSecond = reply.readPerSecond,
@@ -254,7 +254,7 @@ internal class ModelHost(
         val answer = request.maxOutputTokens.coerceAtMost(context / 2)
         return EngineRequest(
             model, models.fileFor(model), EngineProfile(model.capabilities, context, NimbusApi.MAX_ATTACHMENTS, stored.mtp, stored.backend),
-            request.copy(maxOutputTokens = answer, reasoningTokens = request.reasoningTokens.coerceAtMost(context / 2 - answer))
+            request.copy(maxOutputTokens = answer, reasoningTokens = request.reasoningTokens.coerceAtMost(context / 2 - answer)), stored.rolling
         )
     }
 

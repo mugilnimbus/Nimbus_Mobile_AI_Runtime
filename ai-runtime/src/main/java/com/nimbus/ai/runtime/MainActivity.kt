@@ -449,6 +449,7 @@ private fun SettingsScreen(settings: ServerSettings, update: (ServerSettings) ->
             }
             Text("Gemma 4 E4B takes about 4.4 GB with 4K, 5.4 GB with 8K and 8 GB with 16K.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             ToggleRow("Faster writing (MTP)", "Predicts several tokens at once; about 65% faster on Gemma 4", settings.mtp) { update(settings.copy(mtp = it)) }
+            ToggleRow("Rolling context", "A long chat goes on without its oldest messages, in every app. The instruction of an app always stays. Off: a full chat is refused", settings.rolling) { update(settings.copy(rolling = it)) }
             IdleTime(settings.idleMinutes) { update(settings.copy(idleMinutes = it)) }
         } }
         item(key = "privacy-card") { RuntimeCard { Text("Privacy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); Text("The model runs on this phone. The internet is used only when you download a model.", color = Aurora.colors.muted) } }

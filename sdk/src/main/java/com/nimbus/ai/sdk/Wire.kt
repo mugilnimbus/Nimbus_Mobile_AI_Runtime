@@ -74,7 +74,8 @@ internal object Wire {
     )
 
     private fun usage(json: JSONObject) = Usage(
-        json.count("inputTokens"), json.count("cachedInputTokens"), json.count("outputTokens"), json.count("contextUsedTokens"), json.count("contextTokens")
+        json.count("inputTokens"), json.count("cachedInputTokens"), json.count("outputTokens"), json.count("contextUsedTokens"), json.count("contextTokens"),
+        json.optInt("leftOutTurns")
     )
 
     fun status(json: JSONObject): NimbusStatus {

@@ -32,7 +32,8 @@
       "cachedInputTokens": 1459,
       "outputTokens": 38,
       "contextUsedTokens": 1548,
-      "contextTokens": 8192
+      "contextTokens": 8192,
+      "leftOutTurns": 4
     },
     "modelId": "gemma-4-e4b-it",
     "backend": "GPU"

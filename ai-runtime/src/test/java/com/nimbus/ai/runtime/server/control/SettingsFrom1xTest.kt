@@ -15,7 +15,7 @@ class SettingsFrom1xTest {
     @Test
     fun choicesStay() {
         val settings = from("context" to 16_384, "context_default_version" to 1, "idle_unload_minutes" to 0, "idle_default_version" to 1, "backend" to "CPU", "mtp" to false, "system_prompt" to "Be brief")
-        assertEquals(ServerSettings(16_384, 0, RuntimeBackend.CPU, false, "Be brief"), settings)
+        assertEquals(ServerSettings(16_384, 0, RuntimeBackend.CPU, mtp = false, tryItInstructions = "Be brief"), settings)
     }
 
     @Test

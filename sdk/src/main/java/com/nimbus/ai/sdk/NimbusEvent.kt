@@ -29,7 +29,9 @@ public data class Usage(
     /** Everything in the context after the answer. */
     val contextUsedTokens: Int?,
     /** The size of the context. */
-    val contextTokens: Int?
+    val contextTokens: Int?,
+    /** The oldest turns of the conversation that the model did not read, because the chat was too long. 0 if it read all. */
+    val leftOutTurns: Int = 0
 )
 
 /** [code] is one of the codes in the contract. The list can grow, so handle an unknown one by [retryable]. */
@@ -38,7 +40,7 @@ public data class NimbusError(
     val message: String,
     val retryable: Boolean,
     val retryAfterMs: Long? = null,
-    /** For `CONTEXT_EXCEEDED`: the exact length of the conversation. */
+    /** For `CONTEXT_EXCEEDED`: the exact length of what must fit. */
     val requiredTokens: Int? = null,
     val contextTokens: Int? = null
 )

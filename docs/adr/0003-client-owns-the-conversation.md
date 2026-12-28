@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
+| Status | Accepted. With [ADR 0010](0010-rolling-context.md), the server chooses what the model reads of a long chat |
 | Version | v2.0.0 |
 | Requirements | US-007, NFR-008, NFR-013, NFR-014 |
 

@@ -2,6 +2,14 @@
 
 Each version lists what was added, changed, fixed and removed.
 
+## Unreleased
+
+### Changed
+
+- **Rolling context.** A long chat goes on, in every app. When the context has no room for the next answer, the model stops reading the oldest messages. The instructions and tools of the app always stay. `leftOutTurns` in `completed` says how many turns the model did not read. Before, the app got `CONTEXT_EXCEEDED`.
+- **Settings → Advanced → Rolling context** turns it off for all apps. A client app cannot change it.
+- In the Chat tab, a line marks the messages that the model no longer reads.
+
 ## 2.0.0-beta.1
 
 **Breaking:** version 2.0 has one contract, over Binder, with an SDK. Apps that use HTTP or Binder protocol 3 must change first. See [docs/API.md](docs/API.md).

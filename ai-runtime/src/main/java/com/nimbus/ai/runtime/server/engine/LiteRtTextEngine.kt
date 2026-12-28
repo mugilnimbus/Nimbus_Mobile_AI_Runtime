@@ -32,7 +32,10 @@ import com.nimbus.ai.runtime.server.ServerTool
 import com.nimbus.ai.runtime.server.ServerToolCall
 import com.nimbus.ai.runtime.server.ServerTurn
 import com.nimbus.ai.runtime.server.conversation.LiveChat
+import com.nimbus.ai.runtime.server.conversation.mostTokens
+import com.nimbus.ai.runtime.server.conversation.newestQuestion
 import com.nimbus.ai.runtime.server.conversation.newestTurns
+import com.nimbus.ai.runtime.server.conversation.rollingStart
 import com.nimbus.ai.runtime.server.control.chatCache
 import com.nimbus.ai.runtime.writeJson
 import java.util.Random
@@ -43,8 +46,11 @@ import java.util.Random
  */
 @OptIn(ExperimentalApi::class)
 internal class LiteRtTextEngine(private val context: Context) : TextEngine {
-    /** [holds] is null until a complete answer ended, so nobody continues a chat in an unknown state. */
-    private class NativeChat(val conversation: Conversation, var holds: LiveChat? = null)
+    /**
+     * @property holds null until a complete answer ended, so nobody continues a chat in an unknown state.
+     * @property leftOut the oldest turns of the client, which the model did not read.
+     */
+    private class NativeChat(val conversation: Conversation, var holds: LiveChat? = null, val leftOut: Int)
 
     @Volatile private var engine: Engine? = null
     private var identity: String? = null
@@ -55,10 +61,13 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
 
     override suspend fun generate(request: EngineRequest, output: EngineOutput): EngineReply {
         val asked = request.conversation
-        val known = live?.holds?.newTurns(asked)
+        val active = checkNotNull(engine) { "No model is loaded" }
+        val known = live?.let { chat -> chat.holds?.newTurns(asked)?.takeIf { goesOn(chat, it, request) } }
         if (known == null) {
+            // LiteRT-LM needs seconds to open a chat beside another one, also only to count it.
             forget()
-            live = NativeChat(createConversation(checkNotNull(engine) { "No model is loaded" }, asked))
+            val leftOut = if (request.rolling) leftOut(active, request) else 0
+            live = NativeChat(createConversation(active, asked.from(leftOut)), leftOut = leftOut)
         }
         val chat = live!!
         val conversation = chat.conversation
@@ -95,10 +104,45 @@ internal class LiteRtTextEngine(private val context: Context) : TextEngine {
             text = text.toString(), toolCalls = calls, backend = backendName,
             // LiteRT-LM counts only the tokens that it read now.
             inputTokens = counted?.let { cached + it.lastPrefillTokenCount }, cachedInputTokens = counted?.let { cached },
-            outputTokens = counted?.lastDecodeTokenCount, contextUsedTokens = used, cutOff = cutOff,
+            outputTokens = counted?.lastDecodeTokenCount, contextUsedTokens = used, cutOff = cutOff, leftOut = chat.leftOut,
             readPerSecond = counted?.lastPrefillTokensPerSecond ?: 0.0, writtenPerSecond = counted?.lastDecodeTokensPerSecond ?: 0.0
         )
     }
+
+    /** True if the chat in memory has room for its [new] turns and a full answer. If nothing can leave, the turns must only fit. */
+    private fun goesOn(chat: NativeChat, new: List<ServerTurn>, request: EngineRequest): Boolean {
+        if (!request.rolling && chat.leftOut > 0) return false
+        val canRoll = request.rolling && newestQuestion(request.conversation.turns) > chat.leftOut
+        val free = (if (canRoll) request.room else request.profile.contextTokens - 1) - chat.conversation.getTokenCount()
+        return mostTokens(new) <= free || (newTokens(chat.conversation, new, request.profile.contextTokens) ?: 0) <= free
+    }
+
+    private fun leftOut(active: Engine, request: EngineRequest): Int = request.conversation.let { asked ->
+        if (mostTokens(asked) <= request.room) 0 else rollingStart(asked.turns, request.room) { tokens(active, asked.from(it), request.profile.contextTokens) }
+    }
+
+    private val EngineRequest.room get() = profile.contextTokens - conversation.maxOutputTokens - conversation.reasoningTokens
+
+    /*
+     * LiteRT-LM has no function that counts a chat, but it counts one before it refuses it, and it reads nothing.
+     * So it gets the chat with a filler as long as the context. Each word of the filler is one token.
+     */
+
+    /** The exact tokens of a chat that is not in memory. */
+    private fun tokens(active: Engine, asked: ServerRequest, contextTokens: Int): Int? =
+        createConversation(active, asked.copy(instructions = asked.instructions.orEmpty() + FILLER.repeat(contextTokens))).use { counted(it, newestTurns(asked.turns), contextTokens) }
+
+    /** The tokens that [new] adds to the chat in memory, which stays as it is. The filler beside a tool result adds a few. */
+    private fun newTokens(chat: Conversation, new: List<ServerTurn>, contextTokens: Int): Int? {
+        val filler = FILLER.repeat(contextTokens)
+        val last = new.last()
+        return counted(chat, if (last is ServerTurn.User) new.dropLast(1) + last.copy(text = last.text + filler) else new + (last as ServerTurn.ToolResult).copy(output = filler), contextTokens)
+    }
+
+    private fun counted(chat: Conversation, turns: List<ServerTurn>, filler: Int): Int? =
+        runCatching { chat.sendMessage(message(turns), maxOutputToken = 1) }.exceptionOrNull()?.let(::requiredTokens)?.let { it - filler }
+
+    private fun ServerRequest.from(turn: Int) = if (turn == 0) this else copy(turns = turns.drop(turn))
 
     private fun requireWanted(output: EngineOutput) {
         if (!output.wanted) throw ServerFailure(NimbusErrorCode.INTERNAL, "The request already ended")
@@ -234,6 +278,7 @@ internal fun jsonObjectMap(json: String): Map<String, Any?> =
 internal fun endlessNumber(answer: CharSequence): Boolean = answer.length >= MOST_DIGITS && (answer.length - MOST_DIGITS until answer.length).all { answer[it] in '0'..'9' }
 
 private const val MOST_DIGITS = 32
+private const val FILLER = " word"
 
 private val controlMark = Regex("<\\|[^<>|\\s]{1,24}\\|?>|<[a-z_]{1,24}\\|>|<(?:bos|eos|pad|unk|mask)>")
 

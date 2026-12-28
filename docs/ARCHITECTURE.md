@@ -62,9 +62,13 @@ Picture process: pictures (isolated, only while a request has a picture)
 | Moment | Rule |
 |---|---|
 | Before the request | Output and reasoning together get at most half of the context. Reasoning is lowered first |
-| The conversation alone is longer than the context | The engine refuses it before it reads it. The client gets `CONTEXT_EXCEEDED` with the exact count |
-| The conversation fits, but leaves little space | It is accepted. The ending is `length` when the context is full |
+| The conversation and a full answer do not fit | `RollingContext` leaves out the oldest questions with their answers, tool calls and results. Instructions, tools and the newest question stay |
+| How much leaves | Half of what can leave. The engine must read the rest again, so many turns leave at once |
+| The next turn of the same chat | It starts at the same turn while it has room, so the engine reads only the new turns |
+| The newest question alone is longer than the context, or rolling is off | The engine refuses it before it reads it. The client gets `CONTEXT_EXCEEDED` with the exact count |
 | The answer is complete | `completed` holds the engine's own counts: `getTokenCount()` for the whole context, and its counts of read and written tokens. A missing count is left out, never estimated. The server never reads the count during an answer, because that call stops the stream |
+
+LiteRT-LM has no function that counts a chat, but it counts one before it refuses it. The server uses that: it asks for the chat with a filler as long as the context, and subtracts the filler. So the count is exact, and nothing is read.
 
 ## When the server runs in the foreground
 
@@ -121,6 +125,7 @@ The server reads the 1.x files once, writes its own record, and leaves the old f
 | `idle_minutes` | 0 (never) to 240 | 5 | `idle_unload_minutes`. If `keep_warm` is off: 1 |
 | `backend` | `AUTO`, `GPU`, `CPU` | `AUTO` | `backend` |
 | `mtp` | On, off | On | `mtp` |
+| `rolling_context` | On, off | On | New |
 | `try_it_instructions` | Text | The 1.x text | `system_prompt` |
 
 | 1.x data | In 2.0 |
@@ -165,6 +170,7 @@ Android's download manager reports a finished download to a receiver in the serv
 | [0007](adr/0007-engine-checks-the-length.md) | The engine checks the length of a conversation, and only its counts are used |
 | [0008](adr/0008-isolated-picture-decoder.md) | Pictures are decoded in an isolated process |
 | [0009](adr/0009-wake-a-frozen-app.md) | The SDK wakes a frozen Nimbus AI |
+| [0010](adr/0010-rolling-context.md) | A chat that is too long goes on without its oldest turns |
 
 The threats and their controls are in [SECURITY.md](SECURITY.md).
 
