@@ -28,5 +28,5 @@ One app with two processes. The server process holds the gate, the queue and the
 
 | Effect | Detail |
 |---|---|
-| ✅ Benefit | The screen stayed open in 10 of 10 forced crashes: [server-process](../../.spikes/server-process/README.md) |
+| ✅ Benefit | The screen stayed open in 10 of 10 forced crashes: [server-process](../../spikes/server-process/README.md) |
 | ⚠️ Cost | The processes share no objects and no settings files. Only the server writes settings and grants |

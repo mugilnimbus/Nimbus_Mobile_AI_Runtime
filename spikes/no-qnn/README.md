@@ -6,7 +6,7 @@
 
 **Setup:** Xiaomi 15 Ultra (SM8750), GenieX 0.13.0, debug APK, Gemma 4 E2B NPU pack, one chat question asked twice on each build.
 
-**Run:** `./gradlew -I .spikes/no-qnn/noqnn.gradle :ai-runtime:assembleDebug`
+**Run:** `./gradlew -I spikes/no-qnn/noqnn.gradle :ai-runtime:assembleDebug`
 
 | | With QNN | Without QNN |
 |---|---|---|

@@ -28,5 +28,5 @@ Binder, Android's built-in channel between apps, is the only access. A Kotlin SD
 
 | Effect | Detail |
 |---|---|
-| ✅ Benefit | Android gives the identity of the caller. Binding started a stopped server 40 of 40 times: [binder-alive](../../.spikes/binder-alive/README.md) |
+| ✅ Benefit | Android gives the identity of the caller. Binding started a stopped server 40 of 40 times: [binder-alive](../../spikes/binder-alive/README.md) |
 | ⚠️ Cost | Scripts, Termux and OpenAI libraries cannot connect. Each client must move. The 2.0 beta serves both ways |

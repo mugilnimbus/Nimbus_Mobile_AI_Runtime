@@ -3,7 +3,7 @@ package com.nimbus.ai.runtime
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** `.spikes/gpu-recall`: E2B misreads long chats with 16-bit numbers on the GPU; E4B does not. */
+/** `spikes/gpu-recall`: E2B misreads long chats with 16-bit numbers on the GPU; E4B does not. */
 class GpuPrecisionTest {
     @Test
     fun onlyE2bGetsFullPrecisionOnTheGpu() {

@@ -209,9 +209,9 @@ The threats and their controls are in [SECURITY.md](SECURITY.md).
 
 | Spike | Result | Open |
 |---|---|---|
-| [binder-alive](../.spikes/binder-alive/README.md) | A stopped server started 40 of 40 times with autostart off | 30 minutes with a separate client app |
-| [chat-rebuild](../.spikes/chat-rebuild/README.md) | Passed | — |
-| [server-process](../.spikes/server-process/README.md) | Passed, 10 of 10 crashes | — |
-| [control-marks](../.spikes/control-marks/README.md) | Failed: marks in client text become control tokens. Breaking them up works, 11 of 11 | — |
-| [gpu-budget](../.spikes/gpu-budget/README.md) | E4B failed the first targets, which were made for a smaller model. It has its own in NFR-003, NFR-006 and NFR-007 | E4B: a 10-minute run, the idle current, and more than one cold start |
-| [context-limit](../.spikes/context-limit/README.md) | Passed | Pictures, a live chat that becomes too long, 8K of context |
+| [binder-alive](../spikes/binder-alive/README.md) | A stopped server started 40 of 40 times with autostart off | 30 minutes with a separate client app |
+| [chat-rebuild](../spikes/chat-rebuild/README.md) | Passed | — |
+| [server-process](../spikes/server-process/README.md) | Passed, 10 of 10 crashes | — |
+| [control-marks](../spikes/control-marks/README.md) | Failed: marks in client text become control tokens. Breaking them up works, 11 of 11 | — |
+| [gpu-budget](../spikes/gpu-budget/README.md) | E4B failed the first targets, which were made for a smaller model. It has its own in NFR-003, NFR-006 and NFR-007 | E4B: a 10-minute run, the idle current, and more than one cold start |
+| [context-limit](../spikes/context-limit/README.md) | Passed | Pictures, a live chat that becomes too long, 8K of context |

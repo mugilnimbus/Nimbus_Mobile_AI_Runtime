@@ -11,7 +11,7 @@
 | `sample/` | A small client app. The phone tests drive it |
 | `bench/` | The quality test and the results |
 | `docs/` | Requirements, contract, architecture, decisions, security |
-| `.spikes/` | Experiments that decided a design question |
+| `spikes/` | Experiments that decided a design question |
 
 ## Build
 

@@ -39,6 +39,6 @@ The two programs differ in how they start an answer, so the explanation's text i
 ## Run
 
 1. Prepare llama.cpp as in [npu-first](../npu-first/README.md), then run `native/build.sh`.
-2. From the project root, run `./gradlew -p .spikes/npu-app :app:assembleDebug`, and install the APK.
+2. From the project root, run `./gradlew -p spikes/npu-app :app:assembleDebug`, and install the APK.
 3. Copy the two E2B files and prompts named `p_<name>.txt` to the app's external files folder.
 4. Start `MainActivity` with `--es prompts story,json --ei rounds 1`. The results are in `result.txt`.

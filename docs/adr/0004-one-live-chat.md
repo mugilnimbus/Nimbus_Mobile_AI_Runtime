@@ -29,7 +29,7 @@ One live chat. A request that continues it reads only the new turns. Every other
 | Option | Rejected because |
 |---|---|
 | Several open chats | 10 to 17 s for each change |
-| A copy of the chat with `clone()` | 2.2 to 4.5 s for the copy with E2B: [chat-rebuild](../../.spikes/chat-rebuild/README.md) |
+| A copy of the chat with `clone()` | 2.2 to 4.5 s for the copy with E2B: [chat-rebuild](../../spikes/chat-rebuild/README.md) |
 
 ## Consequences
 

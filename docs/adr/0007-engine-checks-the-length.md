@@ -29,6 +29,6 @@ The server sends the conversation to the engine. LiteRT-LM refuses one that is t
 
 | Effect | Detail |
 |---|---|
-| ✅ Benefit | An exact answer at no cost: [context-limit](../../.spikes/context-limit/README.md) |
+| ✅ Benefit | An exact answer at no cost: [context-limit](../../spikes/context-limit/README.md) |
 | ⚠️ Cost | The count is read from the text of an error. A test must fail if a new version of LiteRT-LM changes that text. Without the count, the event has no `requiredTokens` |
 | ⚠️ Cost | The model must be loaded before the length is known |

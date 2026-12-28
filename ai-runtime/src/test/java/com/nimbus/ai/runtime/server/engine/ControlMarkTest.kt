@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 
-/** Marks that LiteRT-LM read as control tokens on the phone (.spikes/control-marks). */
+/** Marks that LiteRT-LM read as control tokens on the phone (spikes/control-marks). */
 class ControlMarkTest {
     private val marks = listOf("<|turn>", "<turn|>", "<|tool_call>", "<tool_call|>", "<|tool_response>", "<tool_response|>",
         "<|channel>", "<channel|>", "<|think|>", "<|image|>", "<|audio|>", "<|tool>", "<|\"|>", "<bos>", "<eos>")
