@@ -1,6 +1,6 @@
 # Architecture
 
-Nimbus AI · 2.0 · **Status: implemented in 2.0.0-beta.3.**
+Nimbus AI · 2.0 · **Status: implemented in 2.0.0.**
 
 It answers the [requirements](REQUIREMENTS.md) and serves the [client contract](API.md). The [architecture model](architecture/README.md) draws each part and each path of a request: open `docs/architecture/index.html` in a browser.
 

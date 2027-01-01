@@ -2,6 +2,40 @@
 
 Each version lists what was added, changed, fixed and removed.
 
+## 2.0.0
+
+The same code as 2.0.0-beta.3. This part compares it with 1.2.0. The parts of the betas below have every detail.
+
+**Before you update from 1.x:** an app that uses the local HTTP endpoint or Binder protocol 3 stops working. It needs a version built with the new SDK. Nimbus AI now needs Android 15 or later. The update keeps your models and allowed apps.
+
+### Added
+
+- One contract for client apps, over Binder, with an SDK, a test double and an [integration guide](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/blob/v2.0.0/docs/INTEGRATION.md).
+- The Allow screen: an app asks once, and you see its name, its permissions and its reason.
+- Long chats go on. When the context is full, the model stops reading the oldest messages. The instructions of the app always stay.
+- Search in texts, pictures, sounds and videos with EmbeddingGemma 2, without waiting for a running answer.
+- Exact token counts from the engine, one ending for each request, and stable error codes.
+
+### Changed
+
+- Gemma 4 E4B is the recommended model. Your current default stays.
+- New screens: Home shows the state, memory, temperature and speed. Apps, Models and Settings show who uses the model and what each choice costs.
+- The model runs in its own process. If it crashes, the screen stays open and the next request starts it again.
+- An idle model leaves memory after 5 minutes instead of 10. Nimbus AI refuses to load a model that the free memory cannot hold.
+- The APK is 15 MB instead of 142 MB.
+
+### Removed
+
+- The NPU engines. A loaded NPU model drew five times the idle current of the GPU.
+- The local HTTP endpoint, its tokens and Binder protocol 3.
+- Android 8.1 to 14.
+
+### Known limits
+
+- All tests ran on one phone, a Xiaomi 15 Ultra with 16 GB.
+- Long answers without a pause warm the phone. In the battery test, the battery reached 45 °C after 7 minutes, so the target of 10 minutes is not proven.
+- After a tool result, the model sometimes gives an empty answer.
+
 ## 2.0.0-beta.3
 
 Client apps need no change. `apiVersion` stays 2.

@@ -1,6 +1,6 @@
 # Client contract
 
-Nimbus AI API version 2 · from Nimbus AI 2.0.0-beta.2 · **Status: implemented, tested on one phone.** Names and limits can still change until the full 2.0. The 1.x APIs are described in the tag [`v1.3.0-beta.1`](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/blob/v1.3.0-beta.1/docs/AI_RUNTIME.md).
+Nimbus AI API version 2 · from Nimbus AI 2.0.0 · **Status: implemented, tested on one phone.** The 1.x APIs are described in the tag [`v1.3.0-beta.1`](https://github.com/mugilnimbus/Nimbus_Mobile_AI_Runtime/blob/v1.3.0-beta.1/docs/AI_RUNTIME.md).
 
 This page is for developers of any Android app that wants to use the model in Nimbus AI. Start with the [integration guide](INTEGRATION.md). The [requirements](REQUIREMENTS.md) say what must be true; this page says how a client uses it.
 
@@ -516,4 +516,4 @@ Only `input` is required. `file` is the position in `files`, as in a chat reques
 | Binder protocol 3: `openSession`, `sendMessage`, `closeSession` | `respond` |
 | Nimbus AI shortens a long chat | The same, and `leftOutTurns` says by how much |
 
-The 2.0 beta has no 1.x API. An app that uses HTTP, a token or protocol 3 stops working until it uses this contract. See [Releases](REQUIREMENTS.md#releases).
+Nimbus AI 2.0 has no 1.x API. An app that uses HTTP, a token or protocol 3 stops working until it uses this contract. See [Releases](REQUIREMENTS.md#releases).
